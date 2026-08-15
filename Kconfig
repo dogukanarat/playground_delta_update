@@ -34,10 +34,10 @@ config APP_DELTA_SHELL
 
 config APP_DELTA_FETCH
 	bool "Fetch deltas over CoAP"
-	depends on DELTA_UPDATE_FLASH && NET_IPV4 && NET_SOCKETS
-	select COAP
-	select COAP_CLIENT
-	default y if WIFI
+	depends on DELTA_UPDATE_FLASH
+	depends on NET_IPV4 && NET_SOCKETS
+	depends on COAP && COAP_CLIENT
+	default y
 	help
 	  Pull a delta from the host update server in scripts/update_server.py
 	  straight into the staging partition, using CoAP block-wise transfer.
@@ -45,6 +45,12 @@ config APP_DELTA_FETCH
 	  Block-wise transfer is the reason for CoAP here: a delta is far larger
 	  than one datagram, and Block2 gives ordered, acknowledged chunking
 	  without TCP or TLS on a constrained device.
+
+	  This only `depends on` the networking and CoAP symbols rather than
+	  selecting them - CONFIG_COAP and friends carry their own dependencies,
+	  and selecting a symbol that has dependencies produces a Kconfig
+	  dependency loop rather than the convenience you were hoping for. Turn
+	  the stack on explicitly instead; boards/esp32s3_devkitc.conf does.
 
 if APP_DELTA_FETCH
 

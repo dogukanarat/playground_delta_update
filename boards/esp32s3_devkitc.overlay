@@ -1,64 +1,62 @@
 /*
- * ESP32-S3-DevKitC-1 (N16R8: 16 MB flash) - hardware target.
+ * ESP32-S3-DevKitC-1 - carve out a staging partition for deltas.
  *
- * !! UNVERIFIED OFFSETS !!
+ * Written against the partition table the board actually uses, which was worth
+ * checking rather than assuming: esp32s3_devkitc_procpu.dts includes
+ * <espressif/partitions_0x0_amp.dtsi>, and that resolves to the **4 MB** AMP
+ * layout regardless of how much flash is fitted. An N16R8 board has 16 MB, but
+ * Zephyr addresses only the first 4 MB unless the table is changed.
  *
- * This layout is a starting point, not a checked one. Before flashing, diff it
- * against the in-tree board devicetree:
+ * The default 4 MB AMP table leaves no free space:
  *
- *   zephyr/boards/espressif/esp32s3_devkitc/*.dts{,i}
- *   modules/hal/espressif/zephyr/esp32s3/dts/*.dtsi
+ *   0x000000  boot            64K   MCUboot
+ *   0x010000  sys             64K
+ *   0x020000  slot0         1344K   running image / COPY source
+ *   0x170000  slot1         1344K   reconstructed image
+ *   0x2c0000  slot0_appcpu   448K
+ *   0x330000  slot1_appcpu   448K
+ *   0x3a0000  slot0_lpcore    32K
+ *   0x3a8000  slot1_lpcore    32K
+ *   0x3b0000  storage        192K
+ *   0x3e0000  scratch        124K   <- reclaimed below
  *
- * ESP32-S3 is not a blank canvas: the ROM bootloader expects the second-stage
- * bootloader at a fixed offset, and the in-tree partition table already encodes
- * that. Getting this wrong produces a device that will not boot and needs
- * recovery over serial. Confirm before you flash, and prefer proving the update
- * cycle on native_sim first.
+ * So the staging area is taken from `scratch`. That is free precisely because
+ * sysbuild/mcuboot.conf selects swap-using-move, which swaps in place and needs
+ * no scratch area. If you ever switch back to swap-using-scratch, this overlay
+ * and that Kconfig choice are in direct conflict: the bootloader wants its
+ * scratch back, and there is nowhere else for a delta to live.
  *
- * Intended shape - generous, because 16 MB is not the constraint here:
+ * 124K of staging against a 1344K slot is ~9%. Measure real release-pair deltas
+ * with `delta.py info` before trusting that ratio (REQ-R-3); a delta that does
+ * not fit must fall back to a full image transfer.
  *
- *   boot      64K
- *   slot0      4M   running image / COPY source
- *   slot1      4M   reconstructed image
- *   delta      1M   staged .delta
- *   storage  ...    remainder
- *
- * Sizing note: `delta` at 1M against a 4M slot means a delta may be up to ~25%
- * of a full image before delta delivery stops being possible. Whether that is
- * generous or stingy depends entirely on how much the firmware actually churns
- * between releases - measure it with `delta.py info` over real release pairs
- * rather than guessing.
+ * To use the full 16 MB, override the board's flash size so the 16M variant of
+ * the table is selected, then give the delta partition room of its own instead
+ * of borrowing scratch.
  */
 
-/delete-node/ &slot0_partition;
-/delete-node/ &slot1_partition;
-/delete-node/ &storage_partition;
+/* Reclaimed: swap-using-move needs no scratch area. */
+/delete-node/ &scratch_partition;
 
 &flash0 {
     partitions {
-        compatible = "fixed-partitions";
-        #address-cells = <1>;
-        #size-cells = <1>;
-
-        slot0_partition: partition@10000 {
-            label = "image-0";
-            reg = <0x00010000 DT_SIZE_M(4)>;
-        };
-
-        slot1_partition: partition@410000 {
-            label = "image-1";
-            reg = <0x00410000 DT_SIZE_M(4)>;
-        };
-
-        /* Nodelabel must stay `delta_partition`; see delta_flash.c. */
-        delta_partition: partition@810000 {
+        /*
+         * Nodelabel must stay `delta_partition`: the library locates it with
+         * PARTITION_ID(delta_partition), which needs a devicetree token and
+         * cannot be a Kconfig string.
+         */
+        delta_partition: partition@3e0000 {
+            /*
+             * Espressif's table gives every partition this compatible, and it
+             * is not optional: PARTITION_ID() resolves through either
+             * zephyr,mapped-partition or the fixed-partition path, and a node
+             * with no compatible at all gets no ID generated. The symptom is a
+             * missing DT_..._PARTITION_ID identifier while every sibling
+             * partition resolves fine.
+             */
+            compatible = "zephyr,mapped-partition";
             label = "delta";
-            reg = <0x00810000 DT_SIZE_M(1)>;
-        };
-
-        storage_partition: partition@910000 {
-            label = "storage";
-            reg = <0x00910000 DT_SIZE_M(1)>;
+            reg = <0x003e0000 DT_SIZE_K(124)>;
         };
     };
 };

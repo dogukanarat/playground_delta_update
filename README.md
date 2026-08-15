@@ -52,18 +52,22 @@ python3 scripts/delta.py info update.delta
 python3 scripts/delta.py apply --source old.bin --delta update.delta --output rebuilt.bin
 ```
 
-The firmware side needs a Zephyr workspace:
+The firmware side needs a Zephyr workspace. Note `native_sim` is **Linux-only** — Zephyr's
+POSIX arch will not build on macOS, so the tests target QEMU instead:
 
 ```sh
-west init -l .
-west update
-west build -b native_sim --sysbuild .
-twister -T tests -p native_sim
+export ZEPHYR_BASE=~/zephyrproject/zephyr
+
+# Unit tests: seconds, no hardware. Pick a platform your SDK has a toolchain for.
+twister -T tests -p qemu_riscv32
+
+# Hardware, with MCUboot:
+cd ~/zephyrproject
+west build -b esp32s3_devkitc/esp32s3/procpu --sysbuild -d build ~/workspace/playground_patch_update
+west flash -d build
 ```
 
-Prove things on `native_sim` before touching hardware. The layout in
-`boards/esp32s3_devkitc.overlay` carries **unverified offsets** — read the warning at the
-top of it before flashing anything.
+Run the unit tests before touching hardware — that is where format bugs surface.
 
 ## The full loop, over Wi-Fi
 
@@ -120,8 +124,13 @@ build a system where it silently never fires.
 
 ## Status
 
-The library, the host tool, and the unit tests are written, and the host round trip is
-verified — including its rejection paths. The flash-backed path, the module wiring, and the
-board layouts are **written but not yet built or run**: there is no Zephyr workspace in this
-tree. Expect to fix things on first build; `docs/requirements.md` §6 lists what is most
-likely to be wrong.
+Builds clean and the unit tests pass. Specifically verified:
+
+- 8/8 unit tests executed on `qemu_riscv32`, including the C applier reproducing the
+  Python-generated vector byte-for-byte
+- `esp32s3_devkitc` builds with sysbuild + MCUboot, CoAP transport compiled in
+- host round trip and rejection paths, and `update_server.py` checked against `aiocoap`
+
+**Nothing has run on hardware.** No flash, no Wi-Fi association, no CoAP fetch on target, no
+MCUboot swap, no revert. Compiling is not working, and the interesting failure modes all live
+past that line. `docs/requirements.md` §6 lists what is most likely to bite first.

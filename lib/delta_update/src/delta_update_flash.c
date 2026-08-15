@@ -25,16 +25,16 @@
 
 LOG_MODULE_REGISTER(delta_update_flash);
 
-#define SLOT0_ID FIXED_PARTITION_ID(slot0_partition)
-#define SLOT1_ID FIXED_PARTITION_ID(slot1_partition)
+#define SLOT0_ID PARTITION_ID(slot0_partition)
+#define SLOT1_ID PARTITION_ID(slot1_partition)
 
 /*
- * FIXED_PARTITION_ID() needs a devicetree nodelabel token, not a string, so the
+ * PARTITION_ID() needs a devicetree nodelabel token, not a string, so the
  * staging partition's name is fixed here rather than being a Kconfig string.
  * Every board overlay in boards/ must therefore label its staging partition
  * `delta_partition`.
  */
-#define STAGE_ID FIXED_PARTITION_ID(delta_partition)
+#define STAGE_ID PARTITION_ID(delta_partition)
 
 struct delta_flash_ctx
 {

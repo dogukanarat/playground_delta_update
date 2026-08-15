@@ -2,14 +2,26 @@ common:
   tags:
     - delta
     - dfu
-  # Pure logic over RAM buffers - no board dependency, so keep it on the host
-  # simulator where it runs in a second and needs no hardware.
+  # Pure logic over RAM buffers - no board dependency. Several host-runnable
+  # targets are listed because the obvious one is not portable:
+  # native_sim is Linux-only (Zephyr's POSIX arch refuses to build on macOS),
+  # so on a Mac use a QEMU platform whose toolchain your SDK actually has:
+  #
+  #   twister -T tests -p qemu_riscv32     # needs riscv64-zephyr-elf
+  #   twister -T tests -p qemu_cortex_m3   # needs arm-zephyr-eabi
+  #
+  # Check with `west sdk list` before guessing.
   platform_allow:
     - native_sim
     - native_sim/native/64
+    - qemu_riscv32
+    - qemu_cortex_m3
+    - qemu_x86
   integration_platforms:
-    - native_sim
+    - qemu_riscv32
 
 tests:
   delta.format:
-    # Deliberately no harness-specific config; ztest's default output is enough.
+    # A test entry must be a mapping - a key with only a comment under it
+    # parses as null and twister rejects the whole file.
+    harness: ztest

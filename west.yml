@@ -16,8 +16,13 @@ manifest:
 
   projects:
     - name: zephyr
+      # Pinned to an exact commit, not a tag or branch. A delta is only valid
+      # against one byte-exact base image, so "whatever main was that day" is
+      # not a usable dependency: it silently invalidates every delta already
+      # generated. This is v4.4.0-8029-g0a9cc79d760 (main, 2026-07-11), which
+      # is what ~/zephyrproject is checked out at.
       remote: upstream
-      revision: v4.1.0
+      revision: 0a9cc79d760f387df304892f6e0bba92b62adeaf
       import:
         # Trimmed to what this playground builds. Add HALs here when you add
         # boards; an over-broad allowlist makes `west update` needlessly slow.

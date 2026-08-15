@@ -39,29 +39,56 @@ Keep the boundary:
 - `src/` reaches the library only through `<delta_update/delta_update.h>`. A relative include into `lib/` from
   application code means the module wiring has broken; fix the wiring, don't paper over it.
 
-## Status: scaffolded, not yet built
+## Status: builds and tests pass
 
-The tree is written but **has never been compiled** — there is no Zephyr workspace here yet
-(`west init -l . && west update` creates one). Treat the C and the board overlays as unverified:
-they are careful, not proven. The Python tooling *is* verified — its round trip and rejection paths
-were exercised on the host.
+Both targets build and the unit tests run green. What is verified, and what is not:
 
-Practical consequence: `zephyr/*` includes will not resolve, so clangd/IDE diagnostics on any `.c`
-file here are dominated by missing-header noise. Don't chase those. Real problems in this tree look
-like Kconfig/devicetree/module-wiring mismatches, not undeclared `LOG_INF`.
+- **Verified**: unit tests (8/8) executed on `qemu_riscv32`, including the C applier reproducing
+  the Python-generated vector byte-for-byte; the `esp32s3_devkitc` image builds with sysbuild +
+  MCUboot, with the CoAP transport compiled in; the host tooling round trip and its rejection
+  paths; `update_server.py` against `aiocoap`.
+- **Not verified**: anything requiring the device to actually run. No flash, no Wi-Fi association,
+  no CoAP fetch on target, no MCUboot swap, no revert. Compiling is not working.
 
-## Environment reality check
+## Environment (this machine)
 
-The toolchain is **not currently on PATH**. Before assuming any build command will work, verify:
+There is an existing Zephyr workspace at `~/zephyrproject` — **do not create another one**, and do
+not `west init -l .` in this repo. Zephyr is on `main` at `0a9cc79d760` (v4.4.0-8029), which is
+what `west.yml` pins. SDK 1.0.1 lives at `~/zephyr-sdk-1.0.1` with the `xtensa-espressif_esp32s3`
+and `riscv64` toolchains installed (no ARM).
 
 ```sh
-which west; echo "$ZEPHYR_BASE"; which arm-none-eabi-gcc; which imgtool
+export ZEPHYR_BASE=~/zephyrproject/zephyr
+export PATH="$HOME/zephyrproject/.venv/bin:$PATH"   # west, esptool
+
+cd ~/zephyrproject   # west needs to run from inside the workspace
+west build -b esp32s3_devkitc/esp32s3/procpu --sysbuild -d <builddir> ~/workspace/playground_patch_update
 ```
 
-At last check: `west`, `arm-none-eabi-gcc`, and `imgtool` were absent and `ZEPHYR_BASE` was unset;
-`cmake`, `ninja`, and `python3` (3.14) were present. If the Zephyr env is missing, say so rather
-than running a build that will fail confusingly — the usual fix is activating the west workspace's
-virtualenv and sourcing `zephyr/zephyr-env.sh`.
+**`native_sim` does not work on macOS** — Zephyr's POSIX arch is Linux-only. Use `qemu_riscv32`
+for host-side testing here; that is what the tests are pinned to. `boards/native_sim.*` is kept
+for Linux users.
+
+```sh
+twister -T tests -p qemu_riscv32
+```
+
+## Build traps specific to this tree
+
+All three of these were hit for real, and all three fail in ways that do not mention the cause:
+
+1. **Sysbuild suppresses `boards/<board>.overlay` and `boards/<board>.conf` auto-discovery.** The
+   root `CMakeLists.txt` injects both explicitly via `EXTRA_DTC_OVERLAY_FILE` / `EXTRA_CONF_FILE`.
+   The overlay failure is loud but misleading (an undeclared `DT_..._PARTITION_ID` deep inside
+   `flash_map.h`); **the conf failure is silent** — the build succeeds and just omits Wi-Fi, CoAP
+   and `delta_fetch.c`. Always confirm `CONFIG_APP_DELTA_FETCH=y` in the generated `.config`
+   rather than trusting a green build.
+2. **`BOARD` is empty in the app `CMakeLists.txt` under sysbuild.** It arrives later, when the
+   boilerplate loads `SYSBUILD_CACHE`. The injection code reads the board out of that cache file.
+   A naive `${BOARD}` yields `boards/.overlay`, which does not exist, and the block is skipped
+   without a word.
+3. **Espressif partitions need `compatible = "zephyr,mapped-partition"`.** A partition node with
+   no compatible gets no `PARTITION_ID` generated, while every sibling resolves fine.
 
 ## The one invariant
 
@@ -79,16 +106,10 @@ produce identical values — don't "fix" that seed.
 
 ## Workflow
 
-Standard Zephyr/MCUboot commands; there is no custom wrapper:
+Build commands are in "Environment (this machine)" above — note they run from `~/zephyrproject`,
+not from this repo, because west resolves its workspace from the current directory.
 
-```sh
-west init -l . && west update             # first time only
-west build -b native_sim --sysbuild .
-west build -t menuconfig                  # inspect resolved Kconfig
-twister -T tests -p native_sim            # format unit tests, no hardware needed
-```
-
-Host tooling needs no Zephyr and runs today:
+Host tooling needs no Zephyr at all:
 
 ```sh
 python3 scripts/delta.py generate --source old.bin --target new.bin --output p.delta
@@ -101,12 +122,17 @@ It has been validated against `aiocoap` — an independent implementation — no
 itself. If you change the option codec, re-run that check rather than trusting a round trip
 through your own client.
 
-Prove changes on `native_sim` before hardware. `boards/esp32s3_devkitc.overlay` carries
-**unverified flash offsets** and a warning to match — a wrong layout there bricks a device into
-serial recovery.
+Prove changes with `twister -T tests -p qemu_riscv32` before hardware — it is seconds, needs no
+board, and is where the format bugs surface.
 
-Use `--sysbuild` from the start. Delta update is inherently a *two-image* problem (bootloader +
-app, plus slot layout), and a non-sysbuild build hides exactly the part being studied.
+Use `--sysbuild` for hardware. Delta update is inherently a *two-image* problem (bootloader + app,
+plus slot layout), and a non-sysbuild build hides exactly the part being studied. The tests build
+without sysbuild on purpose, which is also why the overlay/conf injection is guarded on `SYSBUILD`.
+
+The esp32s3 flash layout is now checked against the board's real partition table: the board uses
+the **4 MB** Espressif AMP table regardless of the 16 MB fitted, and the staging partition is
+carved out of `scratch` — free only because MCUboot is configured for swap-using-move. Changing
+that Kconfig choice collides with this overlay.
 
 ## Things that matter for delta update specifically
 

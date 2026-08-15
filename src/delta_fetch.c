@@ -45,15 +45,22 @@ struct fetch_state
 static struct fetch_state state;
 static struct coap_client client;
 
-static void on_block (
-    int16_t result_code,
-    size_t offset,
-    const uint8_t *payload,
-    size_t len,
-    bool last_block,
-    void *user_data)
+/*
+ * Zephyr passes response data as a struct rather than a parameter list. This
+ * changed during the 4.x series (it used to be six positional arguments), so if
+ * you retarget this at an older Zephyr, this signature is the first thing to
+ * check - the compiler catches it, but only as an incompatible-pointer warning
+ * at the assignment below, not here.
+ */
+static void on_block (const struct coap_client_response_data *data, void *user_data)
 {
     struct fetch_state *st = user_data;
+
+    const int16_t result_code = data->result_code;
+    const size_t offset = data->offset;
+    const uint8_t *payload = data->payload;
+    const size_t len = data->payload_len;
+    const bool last_block = data->last_block;
 
     if (st->finished)
     {
