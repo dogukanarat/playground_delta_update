@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Generate, inspect and verify ZPAT delta patches.
+"""Generate, inspect and verify DLTA delta files.
 
-The on-disk format is documented once, in src/delta/zpatch.h. This file is the
+The on-disk format is documented once, in lib/delta/include/delta/delta.h. This file is the
 other half of that contract; if you change one, change both, and re-run the
-round-trip test in tests/zpatch.
+round-trip test in tests/delta.
 
 The matcher here is a deliberately simple rsync-style one: index every position
 of the source by a short block hash, then greedily take the longest match at
 each position of the target. It is not bsdiff. It finds relocated and unchanged
 runs, which is most of what a recompiled firmware image looks like, but it does
 not model the byte-level *near* matches that make bsdiff so effective on
-binaries with shifted addresses. Expect patches a few times larger than bsdiff
+binaries with shifted addresses. Expect deltas a few times larger than bsdiff
 would produce, in exchange for an applier that needs no suffix sort and no
 decompressor on the device.
 
 Usage:
-    zpatch.py generate --source old.bin --target new.bin --output patch.zpat
-    zpatch.py info patch.zpat
-    zpatch.py apply --source old.bin --patch patch.zpat --output rebuilt.bin
+    delta.py generate --source old.bin --target new.bin --output update.delta
+    delta.py info update.delta
+    delta.py apply --source old.bin --delta update.delta --output rebuilt.bin
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-MAGIC = b"ZPAT"
+MAGIC = b"DLTA"
 FORMAT_VERSION = 1
 HEADER_SIZE = 32
 HEADER_STRUCT = struct.Struct("<4sBBHIIIIII")
@@ -51,8 +51,8 @@ MIN_MATCH = 24
 MAX_CANDIDATES = 32
 
 
-class PatchError(Exception):
-    """Raised when a patch is malformed or does not apply."""
+class DeltaError(Exception):
+    """Raised when a delta is malformed or does not apply."""
 
 
 @dataclass
@@ -83,24 +83,24 @@ class Header:
     @classmethod
     def unpack(cls, raw: bytes) -> "Header":
         if len(raw) < HEADER_SIZE:
-            raise PatchError("patch is shorter than a header")
+            raise DeltaError("delta is shorter than a header")
 
         magic, version, flags, reserved, src_size, src_crc, dst_size, dst_crc, count, hdr_crc = (
             HEADER_STRUCT.unpack(raw[:HEADER_SIZE])
         )
 
         if magic != MAGIC:
-            raise PatchError(f"bad magic {magic!r}, expected {MAGIC!r}")
+            raise DeltaError(f"bad magic {magic!r}, expected {MAGIC!r}")
 
         actual = zlib.crc32(raw[: HEADER_SIZE - 4])
         if hdr_crc != actual:
-            raise PatchError(f"header crc mismatch: stored {hdr_crc:08x}, actual {actual:08x}")
+            raise DeltaError(f"header crc mismatch: stored {hdr_crc:08x}, actual {actual:08x}")
 
         if version != FORMAT_VERSION:
-            raise PatchError(f"unsupported format version {version}")
+            raise DeltaError(f"unsupported format version {version}")
 
         if reserved != 0:
-            raise PatchError("reserved header field is not zero")
+            raise DeltaError("reserved header field is not zero")
 
         return cls(version, flags, src_size, src_crc, dst_size, dst_crc, count)
 
@@ -194,7 +194,7 @@ def encode(src: bytes, dst: bytes, commands: list[tuple]) -> bytes:
             body += struct.pack("<I", len(payload))
             body += payload
         else:
-            raise PatchError(f"cannot encode opcode {command[0]}")
+            raise DeltaError(f"cannot encode opcode {command[0]}")
 
     body.append(OP_END)
 
@@ -211,21 +211,21 @@ def encode(src: bytes, dst: bytes, commands: list[tuple]) -> bytes:
     return header.pack() + bytes(body)
 
 
-def apply(src: bytes, patch: bytes) -> bytes:
-    """Reference applier, mirroring zpatch_apply() in C.
+def apply(src: bytes, delta: bytes) -> bytes:
+    """Reference applier, mirroring delta_apply() in C.
 
     Kept in step with the firmware implementation on purpose: it is what lets a
     round-trip be checked on the host before anything touches flash.
     """
-    header = Header.unpack(patch)
+    header = Header.unpack(delta)
 
     if len(src) != header.source_size:
-        raise PatchError(f"base image is {len(src)} bytes, patch expects {header.source_size}")
+        raise DeltaError(f"base image is {len(src)} bytes, delta expects {header.source_size}")
 
     actual_crc = zlib.crc32(src)
     if actual_crc != header.source_crc:
-        raise PatchError(
-            f"base image mismatch: patch expects crc {header.source_crc:08x}, "
+        raise DeltaError(
+            f"base image mismatch: delta expects crc {header.source_crc:08x}, "
             f"this image is {actual_crc:08x}"
         )
 
@@ -233,60 +233,60 @@ def apply(src: bytes, patch: bytes) -> bytes:
     pos = HEADER_SIZE
 
     for n in range(header.command_count):
-        if pos >= len(patch):
-            raise PatchError(f"patch truncated at command {n}")
+        if pos >= len(delta):
+            raise DeltaError(f"delta truncated at command {n}")
 
-        op = patch[pos]
+        op = delta[pos]
         pos += 1
 
         if op == OP_COPY:
-            offset, length = struct.unpack_from("<II", patch, pos)
+            offset, length = struct.unpack_from("<II", delta, pos)
             pos += 8
             if offset + length > len(src):
-                raise PatchError(f"command {n} copies past the end of the base image")
+                raise DeltaError(f"command {n} copies past the end of the base image")
             out += src[offset : offset + length]
         elif op == OP_INSERT:
-            (length,) = struct.unpack_from("<I", patch, pos)
+            (length,) = struct.unpack_from("<I", delta, pos)
             pos += 4
-            if pos + length > len(patch):
-                raise PatchError(f"command {n} inserts past the end of the patch")
-            out += patch[pos : pos + length]
+            if pos + length > len(delta):
+                raise DeltaError(f"command {n} inserts past the end of the delta")
+            out += delta[pos : pos + length]
             pos += length
         elif op == OP_END:
-            raise PatchError(f"END after {n} of {header.command_count} commands")
+            raise DeltaError(f"END after {n} of {header.command_count} commands")
         else:
-            raise PatchError(f"unknown opcode {op} at command {n}")
+            raise DeltaError(f"unknown opcode {op} at command {n}")
 
-    if pos >= len(patch) or patch[pos] != OP_END:
-        raise PatchError("patch does not end with END")
+    if pos >= len(delta) or delta[pos] != OP_END:
+        raise DeltaError("delta does not end with END")
 
     if len(out) != header.target_size:
-        raise PatchError(f"produced {len(out)} bytes, expected {header.target_size}")
+        raise DeltaError(f"produced {len(out)} bytes, expected {header.target_size}")
 
     produced_crc = zlib.crc32(out)
     if produced_crc != header.target_crc:
-        raise PatchError(
+        raise DeltaError(
             f"target crc mismatch: expected {header.target_crc:08x}, got {produced_crc:08x}"
         )
 
     return bytes(out)
 
 
-def _summarise(header: Header, patch_size: int, commands: list[tuple] | None = None) -> str:
-    ratio = 100.0 * patch_size / header.target_size if header.target_size else 0.0
+def _summarise(header: Header, delta_size: int, commands: list[tuple] | None = None) -> str:
+    ratio = 100.0 * delta_size / header.target_size if header.target_size else 0.0
     lines = [
         f"format version  {header.version}",
         f"base image      {header.source_size} bytes, crc {header.source_crc:08x}",
         f"target image    {header.target_size} bytes, crc {header.target_crc:08x}",
         f"commands        {header.command_count}",
-        f"patch size      {patch_size} bytes ({ratio:.1f}% of the target image)",
+        f"delta size      {delta_size} bytes ({ratio:.1f}% of the target image)",
     ]
 
     if commands is not None:
         copied = sum(c[2] for c in commands if c[0] == OP_COPY)
         inserted = sum(len(c[1]) for c in commands if c[0] == OP_INSERT)
         lines.append(f"reused          {copied} bytes from the base image")
-        lines.append(f"new             {inserted} bytes carried in the patch")
+        lines.append(f"new             {inserted} bytes carried in the delta")
 
     return "\n".join(lines)
 
@@ -296,35 +296,35 @@ def cmd_generate(args: argparse.Namespace) -> int:
     dst = Path(args.target).read_bytes()
 
     commands = diff(src, dst)
-    patch = encode(src, dst, commands)
+    delta = encode(src, dst, commands)
 
-    # Never ship a patch that has not been proven to reproduce the target
+    # Never ship a delta that has not been proven to reproduce the target
     # exactly. This is cheap here and impossible to recover from in the field.
-    rebuilt = apply(src, patch)
+    rebuilt = apply(src, delta)
     if rebuilt != dst:
-        raise PatchError("internal error: generated patch does not reproduce the target")
+        raise DeltaError("internal error: generated delta does not reproduce the target")
 
-    Path(args.output).write_bytes(patch)
+    Path(args.output).write_bytes(delta)
 
-    header = Header.unpack(patch)
-    print(_summarise(header, len(patch), commands))
+    header = Header.unpack(delta)
+    print(_summarise(header, len(delta), commands))
     print(f"\nwrote {args.output}")
 
     return 0
 
 
 def cmd_info(args: argparse.Namespace) -> int:
-    patch = Path(args.patch).read_bytes()
-    header = Header.unpack(patch)
-    print(_summarise(header, len(patch)))
+    delta = Path(args.delta).read_bytes()
+    header = Header.unpack(delta)
+    print(_summarise(header, len(delta)))
     return 0
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
     src = Path(args.source).read_bytes()
-    patch = Path(args.patch).read_bytes()
+    delta = Path(args.delta).read_bytes()
 
-    out = apply(src, patch)
+    out = apply(src, delta)
     Path(args.output).write_bytes(out)
 
     print(f"reconstructed {len(out)} bytes -> {args.output}")
@@ -334,25 +334,25 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="zpatch.py",
+        prog="delta.py",
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    gen = sub.add_parser("generate", help="build a patch from two images")
+    gen = sub.add_parser("generate", help="build a delta from two images")
     gen.add_argument("--source", required=True, help="base image (what the device runs now)")
     gen.add_argument("--target", required=True, help="new image (what it should run)")
-    gen.add_argument("--output", required=True, help="patch to write")
+    gen.add_argument("--output", required=True, help="delta to write")
     gen.set_defaults(func=cmd_generate)
 
-    info = sub.add_parser("info", help="describe a patch")
-    info.add_argument("patch")
+    info = sub.add_parser("info", help="describe a delta")
+    info.add_argument("delta")
     info.set_defaults(func=cmd_info)
 
-    app = sub.add_parser("apply", help="apply a patch on the host (reference implementation)")
+    app = sub.add_parser("apply", help="apply a delta on the host (reference implementation)")
     app.add_argument("--source", required=True)
-    app.add_argument("--patch", required=True)
+    app.add_argument("--delta", required=True)
     app.add_argument("--output", required=True)
     app.set_defaults(func=cmd_apply)
 
@@ -364,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return args.func(args)
-    except PatchError as exc:
+    except DeltaError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:

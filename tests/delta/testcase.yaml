@@ -1,7 +1,7 @@
 common:
   tags:
     - delta
-    - zpatch
+    - dfu
   # Pure logic over RAM buffers - no board dependency, so keep it on the host
   # simulator where it runs in a second and needs no hardware.
   platform_allow:
@@ -11,5 +11,5 @@ common:
     - native_sim
 
 tests:
-  delta.zpatch.format:
+  delta.format:
     # Deliberately no harness-specific config; ztest's default output is enough.

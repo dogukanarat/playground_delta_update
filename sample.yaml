@@ -1,8 +1,8 @@
 sample:
-  name: Patch update playground
+  name: Delta update playground
   description: >
     Delta firmware update on Zephyr - reconstruct a new image on-device from
-    the running image plus a patch, then hand the result to MCUboot.
+    the running image plus a delta, then hand the result to MCUboot.
 
 common:
   sysbuild: true
@@ -11,12 +11,12 @@ common:
     - delta
 
 tests:
-  app.patch_update:
+  app.delta_update:
     platform_allow:
       - native_sim
       - esp32s3_devkitc/esp32s3/procpu
     integration_platforms:
       - native_sim
-    # Build coverage only. The update cycle itself needs a base image, a patch,
+    # Build coverage only. The update cycle itself needs a base image, a delta,
     # and a reboot, which is beyond what twister drives here - see README.
     build_only: true

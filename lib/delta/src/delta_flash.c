@@ -1,18 +1,18 @@
 /*
- * Flash-backed wiring for the ZPAT applier.
+ * Flash-backed wiring for the DLTA applier.
  *
  *   base image  <- primary slot   (random access, read-only, currently running)
- *   patch       <- staging area   (sequential read)
+ *   delta       <- staging area   (sequential read)
  *   new image   -> secondary slot (sequential write, erased first)
  *
  * The three-area split is forced by the algorithm: COPY commands read the base
  * image while the target is being written, so the base cannot be overwritten in
- * place, and neither slot is free to hold the patch. That third partition is
+ * place, and neither slot is free to hold the delta. That third partition is
  * the real cost of delta update, and it is why the flash budget - not the diff
  * algorithm - is usually what decides whether this technique fits a product.
  */
 
-#include "zpatch_flash.h"
+#include <delta/delta_flash.h>
 
 #include <errno.h>
 #include <stdbool.h>
@@ -23,7 +23,7 @@
 #include <zephyr/storage/stream_flash.h>
 #include <zephyr/sys/util.h>
 
-LOG_MODULE_REGISTER(zpatch_flash);
+LOG_MODULE_REGISTER(delta_flash);
 
 #define SLOT0_ID FIXED_PARTITION_ID(slot0_partition)
 #define SLOT1_ID FIXED_PARTITION_ID(slot1_partition)
@@ -32,40 +32,40 @@ LOG_MODULE_REGISTER(zpatch_flash);
  * FIXED_PARTITION_ID() needs a devicetree nodelabel token, not a string, so the
  * staging partition's name is fixed here rather than being a Kconfig string.
  * Every board overlay in boards/ must therefore label its staging partition
- * `patch_partition`.
+ * `delta_partition`.
  */
-#define STAGE_ID FIXED_PARTITION_ID(patch_partition)
+#define STAGE_ID FIXED_PARTITION_ID(delta_partition)
 
-struct zpatch_flash_ctx
+struct delta_flash_ctx
 {
     const struct flash_area *source; /* primary slot, read-only */
-    const struct flash_area *patch;  /* staging area */
-    uint32_t patch_offset;           /* sequential cursor into `patch` */
+    const struct flash_area *delta;  /* staging area */
+    uint32_t delta_offset;           /* sequential cursor into `delta` */
     struct stream_flash_ctx target;  /* buffered writer over the secondary slot */
-    uint8_t target_buf[CONFIG_ZPATCH_WRITE_BUF_SIZE];
+    uint8_t target_buf[CONFIG_DELTA_WRITE_BUF_SIZE];
 };
 
 static int ctx_read_source (void *vctx, uint32_t offset, void *buf, size_t len)
 {
-    struct zpatch_flash_ctx *ctx = vctx;
+    struct delta_flash_ctx *ctx = vctx;
 
     return flash_area_read (ctx->source, offset, buf, len);
 }
 
-static int ctx_read_patch (void *vctx, void *buf, size_t len)
+static int ctx_read_delta (void *vctx, void *buf, size_t len)
 {
-    struct zpatch_flash_ctx *ctx = vctx;
+    struct delta_flash_ctx *ctx = vctx;
     int ret;
 
-    if (ctx->patch_offset + len > ctx->patch->fa_size)
+    if (ctx->delta_offset + len > ctx->delta->fa_size)
     {
         return -EINVAL;
     }
 
-    ret = flash_area_read (ctx->patch, ctx->patch_offset, buf, len);
+    ret = flash_area_read (ctx->delta, ctx->delta_offset, buf, len);
     if (ret == 0)
     {
-        ctx->patch_offset += len;
+        ctx->delta_offset += len;
     }
 
     return ret;
@@ -78,17 +78,17 @@ static int ctx_read_patch (void *vctx, void *buf, size_t len)
  */
 static int ctx_write_target (void *vctx, const void *buf, size_t len)
 {
-    struct zpatch_flash_ctx *ctx = vctx;
+    struct delta_flash_ctx *ctx = vctx;
 
     return stream_flash_buffered_write (&ctx->target, (const uint8_t *)buf, len, false);
 }
 
-int zpatch_flash_apply (void)
+int delta_flash_apply (void)
 {
-    static struct zpatch_flash_ctx ctx;
+    static struct delta_flash_ctx ctx;
     const struct flash_area *target_fa = NULL;
-    struct zpatch_header hdr;
-    struct zpatch_io io;
+    struct delta_header hdr;
+    struct delta_io io;
     int ret;
 
     ret = flash_area_open (SLOT0_ID, &ctx.source);
@@ -98,7 +98,7 @@ int zpatch_flash_apply (void)
         return ret;
     }
 
-    ret = flash_area_open (STAGE_ID, &ctx.patch);
+    ret = flash_area_open (STAGE_ID, &ctx.delta);
     if (ret != 0)
     {
         LOG_ERR ("cannot open staging partition: %d", ret);
@@ -109,33 +109,33 @@ int zpatch_flash_apply (void)
     if (ret != 0)
     {
         LOG_ERR ("cannot open secondary slot: %d", ret);
-        goto close_patch;
+        goto close_delta;
     }
 
-    ctx.patch_offset = 0;
+    ctx.delta_offset = 0;
 
     io.read_source = ctx_read_source;
-    io.read_patch = ctx_read_patch;
+    io.read_delta = ctx_read_delta;
     io.write_target = ctx_write_target;
     io.ctx = &ctx;
 
     /*
-     * Validate the header, and check the patch was built against an image of
+     * Validate the header, and check the delta was built against an image of
      * this size, before erasing anything. Erasing the secondary slot destroys
      * the only other bootable image on the device; do it as late as possible.
      */
-    ret = zpatch_read_header (&io, &hdr);
-    if (ret != ZPATCH_OK)
+    ret = delta_read_header (&io, &hdr);
+    if (ret != DELTA_OK)
     {
-        LOG_ERR ("staged patch rejected: %s", zpatch_strerror (ret));
+        LOG_ERR ("staged delta rejected: %s", delta_strerror (ret));
         goto close_target;
     }
 
     if (hdr.source_size > ctx.source->fa_size)
     {
-        LOG_ERR ("patch expects a %u byte base, slot holds %zu", hdr.source_size,
+        LOG_ERR ("delta expects a %u byte base, slot holds %zu", hdr.source_size,
                  (size_t)ctx.source->fa_size);
-        ret = ZPATCH_ERR_SOURCE_SIZE;
+        ret = DELTA_ERR_SOURCE_SIZE;
         goto close_target;
     }
 
@@ -143,7 +143,7 @@ int zpatch_flash_apply (void)
     {
         LOG_ERR ("reconstructed image (%u) exceeds secondary slot (%zu)", hdr.target_size,
                  (size_t)target_fa->fa_size);
-        ret = ZPATCH_ERR_TARGET_SIZE;
+        ret = DELTA_ERR_TARGET_SIZE;
         goto close_target;
     }
 
@@ -168,12 +168,12 @@ int zpatch_flash_apply (void)
         goto close_target;
     }
 
-    LOG_INF ("applying patch: %u -> %u bytes", hdr.source_size, hdr.target_size);
+    LOG_INF ("applying delta: %u -> %u bytes", hdr.source_size, hdr.target_size);
 
-    ret = zpatch_apply (&io, &hdr);
-    if (ret != ZPATCH_OK)
+    ret = delta_apply (&io, &hdr);
+    if (ret != DELTA_OK)
     {
-        LOG_ERR ("apply failed: %s", zpatch_strerror (ret));
+        LOG_ERR ("apply failed: %s", delta_strerror (ret));
         goto close_target;
     }
 
@@ -186,19 +186,19 @@ int zpatch_flash_apply (void)
     }
 
     LOG_INF ("secondary slot now holds the reconstructed image");
-    ret = ZPATCH_OK;
+    ret = DELTA_OK;
 
 close_target:
     flash_area_close (target_fa);
-close_patch:
-    flash_area_close (ctx.patch);
+close_delta:
+    flash_area_close (ctx.delta);
 close_source:
     flash_area_close (ctx.source);
 
     return ret;
 }
 
-int zpatch_flash_stage_is_present (void)
+int delta_flash_stage_is_present (void)
 {
     const struct flash_area *fa;
     uint8_t magic[4];
@@ -218,13 +218,13 @@ int zpatch_flash_stage_is_present (void)
         return ret;
     }
 
-    const bool present = magic[0] == ZPATCH_MAGIC_0 && magic[1] == ZPATCH_MAGIC_1 &&
-                         magic[2] == ZPATCH_MAGIC_2 && magic[3] == ZPATCH_MAGIC_3;
+    const bool present = magic[0] == DELTA_MAGIC_0 && magic[1] == DELTA_MAGIC_1 &&
+                         magic[2] == DELTA_MAGIC_2 && magic[3] == DELTA_MAGIC_3;
 
     return present ? 1 : 0;
 }
 
-int zpatch_flash_stage_erase (void)
+int delta_flash_stage_erase (void)
 {
     const struct flash_area *fa;
     int ret;

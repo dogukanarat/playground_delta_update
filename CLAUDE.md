@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project purpose
 
-A learning/demo playground for **patch (delta) firmware update in Zephyr**. The goal is not a
-production product — it is to work out *how patch update actually behaves*, and to produce three
-kinds of artifact along the way:
+A learning/demo playground for **delta update** in Zephyr. The goal is not a production product —
+it is to work out *how delta update actually behaves*, and to produce three kinds of artifact
+along the way:
 
 1. **Requirements** — written up as the mechanism is understood.
 2. **Python tooling** — scripts that build, diff, package, and drive updates.
@@ -17,6 +17,25 @@ Treat requirements and configuration as first-class deliverables here, not as sc
 the code. When a behavior is discovered experimentally, the finding belongs in the requirements
 document, not only in a commit message.
 
+**Terminology: it is "delta update", never "patch".** The repository directory is still named
+`playground_patch_update` for historical reasons; nothing inside it should follow that lead. The
+format is `DLTA`, files are `.delta`, and the artifact is *a delta*.
+
+## Library / application split
+
+`lib/delta` is a self-contained Zephyr module, wired in by `ZEPHYR_EXTRA_MODULES` in the root
+`CMakeLists.txt` (which must stay *above* `find_package(Zephyr)` — the module list is read during
+Zephyr's configure step and a later append is silently ignored). `tests/delta` wires it the same
+way, on purpose, so the tests exercise the library exactly as a consumer sees it.
+
+Keep the boundary:
+
+- The library **reconstructs an image**, and has no opinion about when to do so.
+- The demo in `src/` + `include/` owns policy — when to apply, when to request a swap, when to
+  confirm. Its Kconfig options are `APP_DELTA_*`; the library's are `DELTA_*`.
+- `src/` reaches the library only through `<delta/delta.h>`. A relative include into `lib/` from
+  application code means the module wiring has broken; fix the wiring, don't paper over it.
+
 ## Status: scaffolded, not yet built
 
 The tree is written but **has never been compiled** — there is no Zephyr workspace here yet
@@ -24,9 +43,9 @@ The tree is written but **has never been compiled** — there is no Zephyr works
 they are careful, not proven. The Python tooling *is* verified — its round trip and rejection paths
 were exercised on the host.
 
-Practical consequence: `zephyr/*` includes will not resolve, so clangd/IDE diagnostics on
-`src/**.c` are dominated by missing-header noise. Don't chase those. Real problems in this tree
-look like Kconfig/devicetree mismatches, not undeclared `LOG_INF`.
+Practical consequence: `zephyr/*` includes will not resolve, so clangd/IDE diagnostics on any `.c`
+file here are dominated by missing-header noise. Don't chase those. Real problems in this tree look
+like Kconfig/devicetree/module-wiring mismatches, not undeclared `LOG_INF`.
 
 ## Environment reality check
 
@@ -43,12 +62,12 @@ virtualenv and sourcing `zephyr/zephyr-env.sh`.
 
 ## The one invariant
 
-**`src/delta/zpatch.h` is the single source of truth for the ZPAT wire format.** Three things
+**`lib/delta/include/delta/delta.h` is the single source of truth for the DLTA wire format.** Three things
 implement it and must agree byte for byte:
 
-- `src/delta/zpatch.c` — the device applier
-- `scripts/zpatch.py` — the host generator *and* a reference applier
-- `tests/zpatch/src/test_vector.h` — generated, committed, feeds Python output into the C applier
+- `lib/delta/src/delta.c` — the device applier
+- `scripts/delta.py` — the host generator *and* a reference applier
+- `tests/delta/src/test_vector.h` — generated, committed, feeds Python output into the C applier
 
 Change the format and you change all three. Always re-run `python3 scripts/gen_test_vector.py`
 afterwards; the test vector is what makes a divergence fail the build instead of failing in the
@@ -69,30 +88,30 @@ twister -T tests -p native_sim            # format unit tests, no hardware neede
 Host tooling needs no Zephyr and runs today:
 
 ```sh
-python3 scripts/zpatch.py generate --source old.bin --target new.bin --output p.zpat
-python3 scripts/zpatch.py info p.zpat
+python3 scripts/delta.py generate --source old.bin --target new.bin --output p.delta
+python3 scripts/delta.py info p.delta
 ```
 
 Prove changes on `native_sim` before hardware. `boards/esp32s3_devkitc.overlay` carries
 **unverified flash offsets** and a warning to match — a wrong layout there bricks a device into
 serial recovery.
 
-Use `--sysbuild` from the start. Patch update is inherently a *two-image* problem (bootloader +
+Use `--sysbuild` from the start. Delta update is inherently a *two-image* problem (bootloader +
 app, plus slot layout), and a non-sysbuild build hides exactly the part being studied.
 
-## Things that matter for patch update specifically
+## Things that matter for delta update specifically
 
-- **Partition layout is the constraint.** Delta update needs somewhere to stage the patch in
+- **Partition layout is the constraint.** Delta update needs somewhere to stage the delta in
   addition to the two image slots. Whenever a build breaks in a confusing way, check the devicetree
   partitions before checking the C.
-- **A patch is only valid against one exact source image.** Base identity is checked *before* the
-  secondary slot is erased, so a mis-targeted patch costs a read pass and leaves the device
-  bootable. Preserve that ordering in any change to `zpatch_flash_apply()`.
+- **A delta is only valid against one exact source image.** Base identity is checked *before* the
+  secondary slot is erased, so a mis-targeted delta costs a read pass and leaves the device
+  bootable. Preserve that ordering in any change to `delta_flash_apply()`.
 - **Keep the "old" image reproducible.** Delta update cannot be tested without a byte-identical
   prior build to diff from. Archive built images rather than rebuilding them; this is also why
   `west.yml` pins Zephyr.
 - **CRC32 is integrity, never authenticity.** MCUboot's signature check on the reconstructed image
-  is the security boundary. Don't add crypto to the patch format to "harden" it — see
+  is the security boundary. Don't add crypto to the delta format to "harden" it — see
   `docs/requirements.md` REQ-SEC-1 for why the applier is allowed to be this simple.
 - **Style is house style, not upstream Zephyr.** 4-space indent, Allman braces, 100 columns, per
   `.clang-format` (copied from `../iot-endpoint`). Kconfig files still use tabs.

@@ -7,10 +7,10 @@ zephyrproject/
 .west/
 
 # Build artifacts kept out of git; see docs/requirements.md on why the *release*
-# images still need archiving somewhere durable (a patch is only valid against
+# images still need archiving somewhere durable (a delta is only valid against
 # one exact base image).
 releases/
-*.zpat
+*.delta
 
 # Python
 .venv/

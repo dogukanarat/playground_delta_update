@@ -1,0 +1,61 @@
+#
+# Delta update library.
+#
+# Options here describe the library only. Anything about *when* or *why* an
+# update is applied belongs to the application, not to this file - see the
+# root Kconfig.
+#
+
+menuconfig DELTA
+	bool "Delta update library"
+	select CRC
+	help
+	  Reconstruct a new firmware image on-device from the running image plus
+	  a delta describing how they differ.
+
+	  This provides the reconstruction step only. Verifying and booting the
+	  result is MCUboot's job, and the security argument rests entirely on
+	  its signature check - see docs/requirements.md REQ-SEC-1.
+
+if DELTA
+
+config DELTA_COPY_BUF_SIZE
+	int "Bounce buffer size for COPY commands (bytes)"
+	default 256
+	range 32 4096
+	help
+	  COPY commands stream from the base image through this buffer. Larger
+	  is faster and costs stack; this buffer is allocated on the stack of
+	  whichever thread calls delta_apply().
+
+config DELTA_FLASH
+	bool "Flash-backed delta application"
+	depends on FLASH && FLASH_MAP && STREAM_FLASH
+	default y
+	help
+	  Build the glue that reads the base image from the primary slot, reads
+	  the delta from the staging partition, and writes the reconstructed
+	  image into the secondary slot.
+
+	  Disable this to build only the transport-agnostic format core, which
+	  is what the host unit tests link against.
+
+config DELTA_WRITE_BUF_SIZE
+	int "stream_flash write buffer size (bytes)"
+	depends on DELTA_FLASH
+	default 512
+	range 32 4096
+	help
+	  Staging buffer used to turn the applier's arbitrary-length output into
+	  write-block-size-aligned programming operations on the secondary slot.
+
+	  Must be a multiple of the target flash's write block size. This buffer
+	  is statically allocated, not on the stack.
+
+	  Note the staging partition itself is *not* configurable here: it is
+	  located by devicetree nodelabel, so each board overlay must label it
+	  `delta_partition`. It has to be a third area, distinct from both image
+	  slots - the base image is read while the target slot is written, so
+	  neither slot is free to hold the delta.
+
+endif # DELTA

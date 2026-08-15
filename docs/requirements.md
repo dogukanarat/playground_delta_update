@@ -1,4 +1,4 @@
-# Patch update — requirements
+# Delta update — requirements
 
 **Status: draft.** These are being developed *from* the experiments in this repo, not
 handed down to it. Where a requirement is asserted but not yet demonstrated, it says so.
@@ -10,11 +10,11 @@ Identifiers are stable once assigned; strike them rather than renumbering.
 
 | Term | Meaning |
 | --- | --- |
-| **Base image** | The image currently running, and the one a patch is generated against. |
+| **Base image** | The image currently running, and the one a delta is generated against. |
 | **Target image** | The image the update is meant to produce. |
-| **Patch** | A `.zpat` file describing target as a sequence of copies from base plus literal bytes. |
-| **Staging area** | Flash partition holding a received patch before it is applied. |
-| **Apply** | Reconstructing the target image into the secondary slot from base + patch. |
+| **Delta** | A `.delta` file describing target as a sequence of copies from base plus literal bytes. |
+| **Staging area** | Flash partition holding a received delta before it is applied. |
+| **Apply** | Reconstructing the target image into the secondary slot from base + delta. |
 | **Swap** | MCUboot exchanging the slots on reboot. Distinct from *apply*. |
 
 The distinction between **apply** and **swap** is the one to hold onto: a delta update
@@ -23,15 +23,15 @@ after reconstruction is stock MCUboot behaviour and inherits its guarantees.
 
 ## 2. Functional
 
-**REQ-F-1** — A patch shall reconstruct the target image byte-for-byte.
-*Verified* by `tests/zpatch` (`test_round_trip_matches_python`) and by
-`zpatch.py generate`, which applies every patch it produces before writing it out.
+**REQ-F-1** — A delta shall reconstruct the target image byte-for-byte.
+*Verified* by `tests/delta` (`test_round_trip_matches_python`) and by
+`delta.py generate`, which applies every delta it produces before writing it out.
 
-**REQ-F-2** — A patch shall be applicable only to the exact base image it was generated
+**REQ-F-2** — A delta shall be applicable only to the exact base image it was generated
 against. *Verified* by `test_rejects_wrong_base_image`. The base is identified by size
 and CRC32 of the whole slot-resident image.
 
-**REQ-F-3** — Applying a patch shall not modify the base image. Structural: the base is
+**REQ-F-3** — Applying a delta shall not modify the base image. Structural: the base is
 the primary slot, opened read-only; the reconstruction target is the secondary slot.
 
 **REQ-F-4** — A failed or rejected apply shall leave a bootable image on the device.
@@ -39,8 +39,8 @@ Partly structural, partly ordering: the header, base identity, and size checks a
 *before* the secondary slot is erased. **Not yet demonstrated** under power loss — see
 REQ-R-2.
 
-**REQ-F-5** — The device shall detect a corrupt or truncated patch and refuse it rather
-than producing a partial image. *Verified* by `test_rejects_truncated_patch`,
+**REQ-F-5** — The device shall detect a corrupt or truncated delta and refuse it rather
+than producing a partial image. *Verified* by `test_rejects_truncated_delta`,
 `test_rejects_corrupt_header`, `test_rejects_bad_magic`, `test_rejects_unknown_opcode`.
 
 **REQ-F-6** — A reconstructed image shall be booted on trial, not permanently, and shall
@@ -54,50 +54,50 @@ slots.
 
 Not a design preference — it falls out of the algorithm. `COPY` commands read the base
 image while the target is being written, so both slots are in use for the whole apply
-pass, and neither can hold the patch. **This is the dominant cost of delta update**:
+pass, and neither can hold the delta. **This is the dominant cost of delta update**:
 a device without spare flash for a third region cannot use this technique at all,
 regardless of how good the diff algorithm is.
 
 **REQ-R-2** — An apply interrupted by power loss shall be recoverable.
 **Open.** Current design restarts the apply from the beginning on next boot, since the
-patch survives in staging and the base image is untouched. This is believed sufficient
+delta survives in staging and the base image is untouched. This is believed sufficient
 but is **not yet tested**; the failure mode to probe is a partially-written secondary
 slot that MCUboot nevertheless considers a candidate.
 
-**REQ-R-3** — Patch size shall be recorded per release pair, and the staging partition
-sized from measurements rather than estimates. Use `zpatch.py info`. A patch too large
+**REQ-R-3** — Delta size shall be recorded per release pair, and the staging partition
+sized from measurements rather than estimates. Use `delta.py info`. A delta too large
 for staging is not a bug; it means that update must fall back to a full image transfer,
 and the system must support that fallback.
 
 **REQ-R-4** — Peak RAM during apply shall be bounded and independent of image size.
 Structural: the applier streams through two fixed buffers
-(`CONFIG_ZPATCH_COPY_BUF_SIZE`, `CONFIG_ZPATCH_WRITE_BUF_SIZE`). No allocation, no
+(`CONFIG_DELTA_COPY_BUF_SIZE`, `CONFIG_DELTA_WRITE_BUF_SIZE`). No allocation, no
 whole-image buffering. **Not yet measured.**
 
 ## 4. Security
 
 **REQ-SEC-1** — Authorisation of the reconstructed image shall rest on MCUboot's
-signature verification, not on any check in the patch format.
+signature verification, not on any check in the delta format.
 
-The CRC32s in a `.zpat` header are *integrity and identity* checks: they catch corruption
+The CRC32s in a `.delta` header are *integrity and identity* checks: they catch corruption
 and mis-targeting. They are trivially forgeable and must never be read as authenticity.
 An attacker who can write to the staging partition can make the device reconstruct an
 arbitrary image — and that image still has to carry a valid signature before MCUboot
 will boot it. **That is the whole security argument**, and it is why the applier is
 allowed to be as simple as it is.
 
-**REQ-SEC-2** — The transport delivering patches shall be authenticated. Out of scope
-here; this playground writes patches into staging over a wire that is assumed trusted,
+**REQ-SEC-2** — The transport delivering deltas shall be authenticated. Out of scope
+here; this playground writes deltas into staging over a wire that is assumed trusted,
 which is a property of the playground, not a recommendation.
 
 ## 5. Known limitations
 
-- **CRC32 for base identity.** Cheap and adequate for catching mis-targeted patches;
+- **CRC32 for base identity.** Cheap and adequate for catching mis-targeted deltas;
   a deliberate collision is achievable. Production should key the base image on the
   MCUboot image hash instead. Deliberate trade to avoid a crypto dependency in the core.
-- **The matcher is not bsdiff.** `scripts/zpatch.py` finds unchanged and relocated runs
+- **The matcher is not bsdiff.** `scripts/delta.py` finds unchanged and relocated runs
   but does not model near-matches — the shifted-address patterns that dominate a
-  recompiled binary. Patches will be several times larger than `bsdiff`/`detools` would
+  recompiled binary. Deltas will be several times larger than `bsdiff`/`detools` would
   produce. The compensating benefit is an applier with no suffix sort and no decompressor
   on-device.
 - **Whole-slot CRC over the base.** REQ-F-2 checks the entire primary slot, including any
@@ -111,6 +111,6 @@ which is a property of the playground, not a recommendation.
    thus its CRC? (Bears directly on REQ-F-2.)
 2. Is restart-from-scratch enough for REQ-R-2, or is apply progress needed in
    non-volatile storage?
-3. What is the real patch-size distribution across consecutive releases of a firmware
+3. What is the real delta-size distribution across consecutive releases of a firmware
    that actually changes? Until that is measured, the staging partition sizes in
    `boards/` are guesses.

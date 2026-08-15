@@ -1,9 +1,9 @@
-# Firmware images and patches are binary; never let them through CRLF
+# Firmware images and deltas are binary; never let them through CRLF
 # normalisation or textual diffing. A mangled base image silently invalidates
-# every patch generated against it.
+# every delta generated against it.
 *.bin       binary
 *.hex       binary
 *.elf       binary
-*.zpat      binary
+*.delta      binary
 
 * text=auto eol=lf

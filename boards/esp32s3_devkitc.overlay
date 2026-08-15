@@ -20,13 +20,13 @@
  *   boot      64K
  *   slot0      4M   running image / COPY source
  *   slot1      4M   reconstructed image
- *   patch      1M   staged .zpat
+ *   delta      1M   staged .delta
  *   storage  ...    remainder
  *
- * Sizing note: `patch` at 1M against a 4M slot means a patch may be up to ~25%
+ * Sizing note: `delta` at 1M against a 4M slot means a delta may be up to ~25%
  * of a full image before delta delivery stops being possible. Whether that is
  * generous or stingy depends entirely on how much the firmware actually churns
- * between releases - measure it with `zpatch.py info` over real release pairs
+ * between releases - measure it with `delta.py info` over real release pairs
  * rather than guessing.
  */
 
@@ -50,9 +50,9 @@
             reg = <0x00410000 DT_SIZE_M(4)>;
         };
 
-        /* Nodelabel must stay `patch_partition`; see zpatch_flash.c. */
-        patch_partition: partition@810000 {
-            label = "patch";
+        /* Nodelabel must stay `delta_partition`; see delta_flash.c. */
+        delta_partition: partition@810000 {
+            label = "delta";
             reg = <0x00810000 DT_SIZE_M(1)>;
         };
 

@@ -28,4 +28,4 @@ manifest:
           - segger
 
   self:
-    path: playground_patch_update
+    path: playground_delta_update

@@ -11,16 +11,16 @@
  *   0x090000  +----------------+
  *             | slot1   512K   |  reconstructed image
  *   0x110000  +----------------+
- *             | patch   256K   |  staged .zpat
+ *             | delta   256K   |  staged .delta
  *   0x150000  +----------------+
  *             | storage  64K   |
  *   0x160000  +----------------+
  *
  * Note what the third area costs: 256K of flash permanently reserved so that a
- * patch can be held while both slots are in use. A delta update only pays for
- * itself when patches are much smaller than images *and* that reservation is
- * affordable. Sizing `patch` is a real design decision - too small and large
- * updates cannot be delivered as patches at all, and must fall back to a full
+ * delta can be held while both slots are in use. A delta update only pays for
+ * itself when deltas are much smaller than images *and* that reservation is
+ * affordable. Sizing `delta` is a real design decision - too small and large
+ * updates cannot be delivered as deltas at all, and must fall back to a full
  * image transfer.
  *
  * Deleted nodes below come from the upstream native_sim devicetree. If a Zephyr
@@ -58,11 +58,11 @@
         };
 
         /*
-         * Must be labelled `patch_partition`: zpatch_flash.c locates it by
+         * Must be labelled `delta_partition`: delta_flash.c locates it by
          * devicetree nodelabel, not by Kconfig string.
          */
-        patch_partition: partition@110000 {
-            label = "patch";
+        delta_partition: partition@110000 {
+            label = "delta";
             reg = <0x00110000 DT_SIZE_K(256)>;
         };
 

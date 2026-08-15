@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Regenerate the C test vector from the Python patch generator.
+"""Regenerate the C test vector from the Python delta generator.
 
 The point of this file is cross-implementation agreement. The unit test in
-tests/zpatch links the C applier against a patch that was produced by the
+tests/delta links the C applier against a delta that was produced by the
 Python generator, so a divergence between the two implementations - a struct
 packing slip, an endianness mistake, a CRC seeded differently - fails the build
 instead of failing in the field.
@@ -19,10 +19,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import zpatch  # noqa: E402
+import delta  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-OUT = REPO / "tests" / "zpatch" / "src" / "test_vector.h"
+OUT = REPO / "tests" / "delta" / "src" / "test_vector.h"
 
 
 def make_images() -> tuple[bytes, bytes]:
@@ -52,25 +52,26 @@ def as_c_array(data: bytes, name: str) -> str:
 
 def main() -> int:
     base, target = make_images()
-    patch = zpatch.encode(base, target, zpatch.diff(base, target))
+    # Named `blob`, not `delta`: `delta` is the imported module here.
+    blob = delta.encode(base, target, delta.diff(base, target))
 
     # Prove the vector before writing it; a broken vector would turn every
     # future test failure into a false alarm.
-    assert zpatch.apply(base, patch) == target
+    assert delta.apply(base, blob) == target
 
-    header = zpatch.Header.unpack(patch)
+    header = delta.Header.unpack(blob)
 
     body = f"""/*
  * GENERATED FILE - do not edit by hand.
  * Regenerate with: python3 scripts/gen_test_vector.py
  *
- * Base and target images plus the patch between them, produced by the Python
- * generator in scripts/zpatch.py. The C applier must reproduce `tv_target`
- * exactly from `tv_base` and `tv_patch`.
+ * Base and target images plus the delta between them, produced by the Python
+ * generator in scripts/delta.py. The C applier must reproduce `tv_target`
+ * exactly from `tv_base` and `tv_delta`.
  *
  * base:   {header.source_size} bytes, crc {header.source_crc:08x}
  * target: {header.target_size} bytes, crc {header.target_crc:08x}
- * patch:  {len(patch)} bytes, {header.command_count} commands
+ * delta:  {len(blob)} bytes, {header.command_count} commands
  */
 
 #ifndef TEST_VECTOR_H_
@@ -82,7 +83,7 @@ def main() -> int:
 
 {as_c_array(target, "tv_target")}
 
-{as_c_array(patch, "tv_patch")}
+{as_c_array(blob, "tv_delta")}
 
 #endif /* TEST_VECTOR_H_ */
 """
@@ -91,7 +92,7 @@ def main() -> int:
     OUT.write_text(body)
 
     print(f"wrote {OUT.relative_to(REPO)}")
-    print(f"  base {header.source_size}B -> target {header.target_size}B via {len(patch)}B patch")
+    print(f"  base {header.source_size}B -> target {header.target_size}B via {len(blob)}B delta")
 
     return 0
 
