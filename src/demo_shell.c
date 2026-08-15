@@ -21,6 +21,10 @@
 #include <delta_update/delta_update_flash.h>
 #endif
 
+#ifdef CONFIG_APP_DELTA_FETCH
+#include "delta_fetch.h"
+#endif
+
 #ifdef CONFIG_APP_DELTA_SHELL
 #include <zephyr/shell/shell.h>
 #endif
@@ -121,6 +125,29 @@ static int cmd_upgrade (const struct shell *sh, size_t argc, char **argv)
 
 #endif /* CONFIG_MCUBOOT_IMG_MANAGER */
 
+#ifdef CONFIG_APP_DELTA_FETCH
+
+static int cmd_fetch (const struct shell *sh, size_t argc, char **argv)
+{
+    const char *server = (argc > 1) ? argv[1] : NULL;
+
+    shell_print (sh, "fetching from %s ...", server ? server : CONFIG_APP_DELTA_COAP_SERVER);
+
+    const int ret = delta_fetch (server);
+
+    if (ret != 0)
+    {
+        shell_error (sh, "fetch failed: %d", ret);
+        return ret;
+    }
+
+    shell_print (sh, "delta staged; run `delta apply` next");
+
+    return 0;
+}
+
+#endif /* CONFIG_APP_DELTA_FETCH */
+
 #ifdef CONFIG_DELTA_UPDATE_FLASH
 
 static int cmd_apply (const struct shell *sh, size_t argc, char **argv)
@@ -185,6 +212,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
     SHELL_CMD(status,  NULL, "Show version, confirmation and staging state", cmd_status),
     SHELL_CMD(apply,   NULL, "Rebuild the secondary slot from the staged delta", cmd_apply),
     SHELL_CMD(erase,   NULL, "Erase the staging partition", cmd_erase),
+#endif
+#ifdef CONFIG_APP_DELTA_FETCH
+    SHELL_CMD_ARG(fetch, NULL, "Fetch a delta over CoAP: fetch [server-ip]", cmd_fetch, 1, 1),
 #endif
 #ifdef CONFIG_MCUBOOT_IMG_MANAGER
     SHELL_CMD(upgrade, NULL, "Request a revertible swap and reboot", cmd_upgrade),

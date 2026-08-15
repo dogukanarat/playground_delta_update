@@ -31,6 +31,7 @@ module that knows nothing about the application; the demo consumes it through
 | `lib/delta_update/` | **The library** — a standalone Zephyr module. See its own README |
 | `src/`, `include/` | **The demo app** — boot reporting, the `delta` shell command, update policy |
 | `scripts/delta.py` | Host tool — generate, inspect, and apply deltas |
+| `scripts/update_server.py` | CoAP update server — serves a delta to the device over Wi-Fi |
 | `boards/` | Flash layouts; the staging partition is the interesting part |
 | `tests/delta_update/` | Unit tests for the format, mostly the rejection paths |
 | `docs/requirements.md` | Requirements being developed from these experiments |
@@ -64,12 +65,43 @@ Prove things on `native_sim` before touching hardware. The layout in
 `boards/esp32s3_devkitc.overlay` carries **unverified offsets** — read the warning at the
 top of it before flashing anything.
 
+## The full loop, over Wi-Fi
+
+**On the host** — generate a delta between two builds and serve it:
+
+```sh
+python3 scripts/delta.py generate --source v1.bin --target v2.bin --output update.delta
+python3 scripts/update_server.py --file update.delta          # coap://<host-ip>:5683/delta
+```
+
+The server logs every block as it leaves, so you can correlate it with the device's side of
+the transfer. It re-reads the file on each request — regenerate a delta and re-fetch without
+restarting it.
+
+**On the device** — join the network with Zephyr's stock `wifi` command, then drive the update:
+
+```
+wifi connect -s "<ssid>" -k 1 -p "<password>"
+net iface                        # confirm you got an address
+
+delta fetch 192.168.1.100        # CoAP block-wise -> staging partition
+delta status                     # version, staged, confirmed
+delta apply                      # reconstruct into the secondary slot
+delta upgrade                    # request a revertible swap, reboot
+delta confirm                    # only once you believe the new image is good
+```
+
+`fetch` and `apply` are separate on purpose. A delta that arrives intact can still be for the
+wrong base image, and that is only discoverable at apply time, when the running image is
+there to check against.
+
 ## What to actually try
 
 1. Build v1.0.0, keep the image. Bump `VERSION`, change something, build v1.0.1.
 2. Generate a delta between them and run `delta.py info` — what fraction of the image did
-   a one-line source change actually disturb?
-3. Write the delta into the staging partition, reboot, watch the reconstruction.
+   a one-line source change actually disturb? (On a 33 KB test binary, a version string plus
+   one constant produced a 167-byte delta: 0.5%.)
+3. `delta fetch`, then `delta apply`, and watch the reconstruction.
 4. `delta upgrade`, watch MCUboot swap, then **do not confirm** — reboot again and watch it
    revert.
 

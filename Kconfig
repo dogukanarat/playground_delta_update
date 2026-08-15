@@ -28,8 +28,55 @@ config APP_DELTA_SHELL
 	depends on SHELL
 	default y
 	help
-	  Adds `delta status|apply|upgrade|erase|confirm` for driving an update
-	  by hand. This is how you watch the trial-boot and revert behaviour,
-	  which is the part of the cycle worth seeing at least once.
+	  Adds `delta status|fetch|apply|upgrade|erase|confirm` for driving an
+	  update by hand. This is how you watch the trial-boot and revert
+	  behaviour, which is the part of the cycle worth seeing at least once.
+
+config APP_DELTA_FETCH
+	bool "Fetch deltas over CoAP"
+	depends on DELTA_UPDATE_FLASH && NET_IPV4 && NET_SOCKETS
+	select COAP
+	select COAP_CLIENT
+	default y if WIFI
+	help
+	  Pull a delta from the host update server in scripts/update_server.py
+	  straight into the staging partition, using CoAP block-wise transfer.
+
+	  Block-wise transfer is the reason for CoAP here: a delta is far larger
+	  than one datagram, and Block2 gives ordered, acknowledged chunking
+	  without TCP or TLS on a constrained device.
+
+if APP_DELTA_FETCH
+
+config APP_DELTA_COAP_SERVER
+	string "Default update server address (dotted-quad IPv4)"
+	default "192.168.1.100"
+	help
+	  Used when `delta fetch` is called without an argument. There is no
+	  name resolution here on purpose - one less subsystem between you and
+	  the thing being studied. Override per-invocation: `delta fetch 10.0.0.5`.
+
+config APP_DELTA_COAP_PORT
+	int "Update server port"
+	default 5683
+	help
+	  5683 is the IANA-assigned CoAP port. Note this is plain CoAP, not
+	  CoAPS - see REQ-SEC-2 on why that is acceptable here and nowhere else.
+
+config APP_DELTA_COAP_PATH
+	string "CoAP resource path for the delta"
+	default "delta"
+	help
+	  No leading slash. Must match what scripts/update_server.py serves.
+
+config APP_DELTA_FETCH_TIMEOUT_MS
+	int "Overall fetch timeout (ms)"
+	default 60000
+	help
+	  Covers the whole block-wise transfer, not a single block. A slow link
+	  plus a large delta plus small blocks can take a surprisingly long
+	  time; raise this before concluding the transport is broken.
+
+endif # APP_DELTA_FETCH
 
 endmenu

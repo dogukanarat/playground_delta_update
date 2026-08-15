@@ -18,4 +18,11 @@ target_sources(app PRIVATE
     src/demo_shell.c
 )
 
+# CoAP transport. One of several possible answers to "where does a delta come
+# from"; the library does not care, which is why this is optional here rather
+# than a dependency of the applier.
+target_sources_ifdef(CONFIG_APP_DELTA_FETCH app PRIVATE
+    src/delta_fetch.c
+)
+
 target_include_directories(app PRIVATE include)

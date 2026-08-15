@@ -240,3 +240,109 @@ int delta_update_flash_stage_erase (void)
 
     return ret;
 }
+
+int delta_update_flash_stage_begin (struct delta_update_stage *stage)
+{
+    int ret;
+
+    memset (stage, 0, sizeof (*stage));
+
+    ret = flash_area_open (STAGE_ID, &stage->fa);
+    if (ret != 0)
+    {
+        LOG_ERR ("cannot open staging partition: %d", ret);
+        return ret;
+    }
+
+    ret = flash_area_erase (stage->fa, 0, stage->fa->fa_size);
+    if (ret != 0)
+    {
+        LOG_ERR ("cannot erase staging partition: %d", ret);
+        flash_area_close (stage->fa);
+        return ret;
+    }
+
+    ret = stream_flash_init (
+        &stage->stream,
+        flash_area_get_device (stage->fa),
+        stage->buf,
+        sizeof (stage->buf),
+        stage->fa->fa_off,
+        stage->fa->fa_size,
+        NULL);
+    if (ret != 0)
+    {
+        LOG_ERR ("stream_flash_init failed: %d", ret);
+        flash_area_close (stage->fa);
+        return ret;
+    }
+
+    stage->open = true;
+
+    LOG_INF ("staging partition ready (%zu bytes)", (size_t)stage->fa->fa_size);
+
+    return 0;
+}
+
+int delta_update_flash_stage_write (
+    struct delta_update_stage *stage,
+    const void *data,
+    size_t len)
+{
+    if (!stage->open)
+    {
+        return -EINVAL;
+    }
+
+    if (len > stage->fa->fa_size - stage->written)
+    {
+        LOG_ERR (
+            "delta exceeds staging partition: %zu + %zu > %zu",
+            stage->written,
+            len,
+            (size_t)stage->fa->fa_size);
+        return -ENOSPC;
+    }
+
+    const int ret = stream_flash_buffered_write (&stage->stream, data, len, false);
+
+    if (ret != 0)
+    {
+        return ret;
+    }
+
+    stage->written += len;
+
+    return 0;
+}
+
+int delta_update_flash_stage_finish (struct delta_update_stage *stage)
+{
+    int ret = 0;
+
+    if (!stage->open)
+    {
+        return -EINVAL;
+    }
+
+    /* Flush whatever is left in the write buffer before anyone trusts the area. */
+    ret = stream_flash_buffered_write (&stage->stream, NULL, 0, true);
+    if (ret != 0)
+    {
+        LOG_ERR ("final flush failed: %d", ret);
+    }
+    else
+    {
+        LOG_INF ("staged %zu bytes", stage->written);
+    }
+
+    flash_area_close (stage->fa);
+    stage->open = false;
+
+    return ret;
+}
+
+size_t delta_update_flash_stage_written (const struct delta_update_stage *stage)
+{
+    return stage->written;
+}

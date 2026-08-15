@@ -30,9 +30,12 @@ way, on purpose, so the tests exercise the library exactly as a consumer sees it
 
 Keep the boundary:
 
-- The library **reconstructs an image**, and has no opinion about when to do so.
+- The library **reconstructs an image**, and has no opinion about when to do so or where a delta
+  came from. Transports feed it through `delta_update_flash_stage_begin/write/finish()`, so no
+  transport needs to know the partition is called `delta_partition`.
 - The demo in `src/` + `include/` owns policy — when to apply, when to request a swap, when to
-  confirm. Its Kconfig options are `APP_DELTA_*`; the library's are `DELTA_UPDATE_*`.
+  confirm — and owns the CoAP transport in `src/delta_fetch.c`. Its Kconfig options are
+  `APP_DELTA_*`; the library's are `DELTA_UPDATE_*`.
 - `src/` reaches the library only through `<delta_update/delta_update.h>`. A relative include into `lib/` from
   application code means the module wiring has broken; fix the wiring, don't paper over it.
 
@@ -90,7 +93,13 @@ Host tooling needs no Zephyr and runs today:
 ```sh
 python3 scripts/delta.py generate --source old.bin --target new.bin --output p.delta
 python3 scripts/delta.py info p.delta
+python3 scripts/update_server.py --file p.delta      # CoAP server for `delta fetch`
 ```
+
+`update_server.py` is a hand-rolled CoAP server (stdlib only, RFC 7252 + Block2 from RFC 7959).
+It has been validated against `aiocoap` — an independent implementation — not just against
+itself. If you change the option codec, re-run that check rather than trusting a round trip
+through your own client.
 
 Prove changes on `native_sim` before hardware. `boards/esp32s3_devkitc.overlay` carries
 **unverified flash offsets** and a warning to match — a wrong layout there bricks a device into

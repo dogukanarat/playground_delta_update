@@ -86,9 +86,37 @@ arbitrary image — and that image still has to carry a valid signature before M
 will boot it. **That is the whole security argument**, and it is why the applier is
 allowed to be as simple as it is.
 
-**REQ-SEC-2** — The transport delivering deltas shall be authenticated. Out of scope
-here; this playground writes deltas into staging over a wire that is assumed trusted,
-which is a property of the playground, not a recommendation.
+**REQ-SEC-2** — The transport delivering deltas shall be authenticated.
+**Deliberately unmet.** The CoAP transport (`scripts/update_server.py` +
+`src/delta_fetch.c`) is plain CoAP over UDP: no DTLS, no authentication, no access
+control. Anything on the network can read the delta, and anything can impersonate the
+server.
+
+This is survivable *only* because of REQ-SEC-1: a forged delta reconstructs an image that
+still has to carry a valid MCUboot signature before it will boot. The attacker's reward is
+a device that fails to swap. Do not carry this property into anything real — use CoAPS, or
+sign the delta itself.
+
+## 4b. Transport
+
+**REQ-T-1** — A failed or interrupted transfer shall not leave a delta that looks staged.
+Structural: the staging partition is erased before the first block is written, and
+`delta_fetch()` erases it again on any error path. The DLTA magic is therefore the first
+thing destroyed and the last thing written.
+
+**REQ-T-2** — Peak RAM during transfer shall not scale with delta size. Structural: CoAP
+blocks stream into flash as they arrive via `delta_update_flash_stage_write()`; nothing
+buffers the whole delta. **Not yet measured on target.**
+
+**REQ-T-3** — Blocks shall be applied in order, and out-of-order or duplicated blocks
+rejected. `delta_fetch()` tracks the expected offset and fails with `-EPROTO` on a
+mismatch, because the underlying `stream_flash` writer is strictly sequential and would
+otherwise write a repeated block at the wrong place.
+
+**REQ-T-4** — An interrupted transfer shall be resumable. **Open, and currently unmet.**
+A failed fetch restarts from block 0. CoAP Block2 could support resumption, but the staging
+partition is erased up front, so there is nothing to resume onto. Whether this matters
+depends on link reliability and delta size — measure before designing for it.
 
 ## 5. Known limitations
 
