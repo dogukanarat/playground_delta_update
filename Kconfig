@@ -1,7 +1,7 @@
 #
 # Demo application options.
 #
-# The library's own options live in lib/delta/Kconfig and are pulled in via its
+# The library's own options live in lib/delta_update/Kconfig and are pulled in via its
 # module.yml. Keep the split: this file is about what the *demo* does, not about
 # how delta reconstruction works.
 #
@@ -11,7 +11,7 @@ menu "Delta update demo"
 
 config APP_DELTA_APPLY_ON_BOOT
 	bool "Apply a staged delta during application startup"
-	depends on DELTA_FLASH
+	depends on DELTA_UPDATE_FLASH
 	default y
 	help
 	  Demo behaviour: on boot, if the staging partition holds a valid delta

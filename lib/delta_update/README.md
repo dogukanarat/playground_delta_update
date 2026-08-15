@@ -12,17 +12,17 @@ that ships alongside it, and it can be dropped into another tree by pointing
 ```cmake
 # Before find_package(Zephyr) — the module list is read during Zephyr's
 # configure step, and appending afterwards is silently ignored.
-list(APPEND ZEPHYR_EXTRA_MODULES /path/to/lib/delta)
+list(APPEND ZEPHYR_EXTRA_MODULES /path/to/lib/delta_update)
 ```
 
 ```conf
-CONFIG_DELTA=y
-CONFIG_DELTA_FLASH=y   # needs FLASH, FLASH_MAP, STREAM_FLASH
+CONFIG_DELTA_UPDATE=y
+CONFIG_DELTA_UPDATE_FLASH=y   # needs FLASH, FLASH_MAP, STREAM_FLASH
 ```
 
 ```c
-#include <delta/delta.h>        /* format core, no flash dependency */
-#include <delta/delta_flash.h>  /* MCUboot-slot glue */
+#include <delta_update/delta_update.h>        /* format core, no flash dependency */
+#include <delta_update/delta_update_flash.h>  /* MCUboot-slot glue */
 ```
 
 ## What is and is not here
@@ -37,9 +37,9 @@ parent repository for one way of arranging them.
 
 | Path | Role |
 | --- | --- |
-| `include/delta/delta.h` | **The format specification**, plus the core API |
+| `include/delta_update/delta.h` | **The format specification**, plus the core API |
 | `src/delta.c` | Format parsing and the apply loop, over an IO callback struct |
-| `include/delta/delta_flash.h`, `src/delta_flash.c` | Binds the core to MCUboot slots and the staging partition |
+| `include/delta_update/delta_flash.h`, `src/delta_update_flash.c` | Binds the core to MCUboot slots and the staging partition |
 
 The core deliberately talks to the world through a struct of callbacks rather
 than calling flash APIs directly. That is what lets it be unit-tested over plain
@@ -58,12 +58,12 @@ interesting rejection-path testing happens.
 
 ## Format
 
-Specified once, at the top of `include/delta/delta.h`. Three implementations
+Specified once, at the top of `include/delta_update/delta.h`. Three implementations
 must agree with it byte for byte:
 
 - `src/delta.c` — the device applier
 - `scripts/delta.py` — host generator and reference applier
-- `tests/delta/src/test_vector.h` — generated, committed, feeds the generator's
+- `tests/delta_update/src/test_vector.h` — generated, committed, feeds the generator's
   output through the C applier as a unit test
 
 The last one exists so that a divergence between the first two fails the build

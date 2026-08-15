@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Generate, inspect and verify DLTA delta files.
 
-The on-disk format is documented once, in lib/delta/include/delta/delta.h. This file is the
+The on-disk format is documented once, in lib/delta_update/include/delta_update/delta_update.h. This file is the
 other half of that contract; if you change one, change both, and re-run the
-round-trip test in tests/delta.
+round-trip test in tests/delta_update.
 
 The matcher here is a deliberately simple rsync-style one: index every position
 of the source by a short block hash, then greedily take the longest match at
@@ -212,7 +212,7 @@ def encode(src: bytes, dst: bytes, commands: list[tuple]) -> bytes:
 
 
 def apply(src: bytes, delta: bytes) -> bytes:
-    """Reference applier, mirroring delta_apply() in C.
+    """Reference applier, mirroring delta_update_apply() in C.
 
     Kept in step with the firmware implementation on purpose: it is what lets a
     round-trip be checked on the host before anything touches flash.
@@ -232,20 +232,34 @@ def apply(src: bytes, delta: bytes) -> bytes:
     out = bytearray()
     pos = HEADER_SIZE
 
-    for n in range(header.command_count):
-        if pos >= len(delta):
+    def need(offset: int, count: int, n: int) -> None:
+        """Bounds-check before reading operands.
+
+        Every read from the delta stream goes through this. Without it a
+        truncated file escapes as a struct.error rather than a DeltaError,
+        which means the CLI tracebacks instead of exiting cleanly and the
+        caller cannot distinguish "bad delta" from "bug in the tool". The C
+        applier gets this for free because all of its reads go through one
+        checked helper; this is the Python equivalent.
+        """
+        if offset + count > len(delta):
             raise DeltaError(f"delta truncated at command {n}")
+
+    for n in range(header.command_count):
+        need(pos, 1, n)
 
         op = delta[pos]
         pos += 1
 
         if op == OP_COPY:
+            need(pos, 8, n)
             offset, length = struct.unpack_from("<II", delta, pos)
             pos += 8
             if offset + length > len(src):
                 raise DeltaError(f"command {n} copies past the end of the base image")
             out += src[offset : offset + length]
         elif op == OP_INSERT:
+            need(pos, 4, n)
             (length,) = struct.unpack_from("<I", delta, pos)
             pos += 4
             if pos + length > len(delta):

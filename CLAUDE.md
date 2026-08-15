@@ -23,17 +23,17 @@ format is `DLTA`, files are `.delta`, and the artifact is *a delta*.
 
 ## Library / application split
 
-`lib/delta` is a self-contained Zephyr module, wired in by `ZEPHYR_EXTRA_MODULES` in the root
+`lib/delta_update` is a self-contained Zephyr module, wired in by `ZEPHYR_EXTRA_MODULES` in the root
 `CMakeLists.txt` (which must stay *above* `find_package(Zephyr)` — the module list is read during
-Zephyr's configure step and a later append is silently ignored). `tests/delta` wires it the same
+Zephyr's configure step and a later append is silently ignored). `tests/delta_update` wires it the same
 way, on purpose, so the tests exercise the library exactly as a consumer sees it.
 
 Keep the boundary:
 
 - The library **reconstructs an image**, and has no opinion about when to do so.
 - The demo in `src/` + `include/` owns policy — when to apply, when to request a swap, when to
-  confirm. Its Kconfig options are `APP_DELTA_*`; the library's are `DELTA_*`.
-- `src/` reaches the library only through `<delta/delta.h>`. A relative include into `lib/` from
+  confirm. Its Kconfig options are `APP_DELTA_*`; the library's are `DELTA_UPDATE_*`.
+- `src/` reaches the library only through `<delta_update/delta_update.h>`. A relative include into `lib/` from
   application code means the module wiring has broken; fix the wiring, don't paper over it.
 
 ## Status: scaffolded, not yet built
@@ -62,12 +62,12 @@ virtualenv and sourcing `zephyr/zephyr-env.sh`.
 
 ## The one invariant
 
-**`lib/delta/include/delta/delta.h` is the single source of truth for the DLTA wire format.** Three things
+**`lib/delta_update/include/delta_update/delta_update.h` is the single source of truth for the DLTA wire format.** Three things
 implement it and must agree byte for byte:
 
-- `lib/delta/src/delta.c` — the device applier
+- `lib/delta_update/src/delta_update.c` — the device applier
 - `scripts/delta.py` — the host generator *and* a reference applier
-- `tests/delta/src/test_vector.h` — generated, committed, feeds Python output into the C applier
+- `tests/delta_update/src/test_vector.h` — generated, committed, feeds Python output into the C applier
 
 Change the format and you change all three. Always re-run `python3 scripts/gen_test_vector.py`
 afterwards; the test vector is what makes a divergence fail the build instead of failing in the
@@ -106,7 +106,7 @@ app, plus slot layout), and a non-sysbuild build hides exactly the part being st
   partitions before checking the C.
 - **A delta is only valid against one exact source image.** Base identity is checked *before* the
   secondary slot is erased, so a mis-targeted delta costs a read pass and leaves the device
-  bootable. Preserve that ordering in any change to `delta_flash_apply()`.
+  bootable. Preserve that ordering in any change to `delta_update_flash_apply()`.
 - **Keep the "old" image reproducible.** Delta update cannot be tested without a byte-identical
   prior build to diff from. Archive built images rather than rebuilding them; this is also why
   `west.yml` pins Zephyr.

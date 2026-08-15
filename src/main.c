@@ -15,7 +15,7 @@
  * revert is what saves the device.
  *
  * Everything here is application policy. The reconstruction itself lives in
- * the delta library under lib/delta, reached only through <delta/delta.h>.
+ * the delta library under lib/delta_update, reached only through <delta_update/delta_update.h>.
  */
 
 #include "demo_shell.h"
@@ -64,7 +64,7 @@ int main (void)
 {
     report_boot_state ();
 
-#if defined(CONFIG_DELTA_FLASH) && defined(CONFIG_APP_DELTA_APPLY_ON_BOOT)
+#if defined(CONFIG_DELTA_UPDATE_FLASH) && defined(CONFIG_APP_DELTA_APPLY_ON_BOOT)
     demo_apply_staged_delta ();
 #endif
 

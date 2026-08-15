@@ -1,4 +1,4 @@
-# Declares lib/delta as a Zephyr module.
+# Declares lib/delta_update as a Zephyr module.
 #
 # The application pulls it in via ZEPHYR_EXTRA_MODULES (see the root
 # CMakeLists.txt) rather than through west.yml, because the library lives in
@@ -6,7 +6,7 @@
 # is what keeps the boundary honest: the library gets its own Kconfig namespace
 # and its own include path, and the demo application can only reach it through
 # the public headers in include/.
-name: delta
+name: delta_update
 build:
   cmake: .
   kconfig: Kconfig

@@ -12,7 +12,7 @@
  * algorithm - is usually what decides whether this technique fits a product.
  */
 
-#include <delta/delta_flash.h>
+#include <delta_update/delta_update_flash.h>
 
 #include <errno.h>
 #include <stdbool.h>
@@ -23,7 +23,7 @@
 #include <zephyr/storage/stream_flash.h>
 #include <zephyr/sys/util.h>
 
-LOG_MODULE_REGISTER(delta_flash);
+LOG_MODULE_REGISTER(delta_update_flash);
 
 #define SLOT0_ID FIXED_PARTITION_ID(slot0_partition)
 #define SLOT1_ID FIXED_PARTITION_ID(slot1_partition)
@@ -42,7 +42,7 @@ struct delta_flash_ctx
     const struct flash_area *delta;  /* staging area */
     uint32_t delta_offset;           /* sequential cursor into `delta` */
     struct stream_flash_ctx target;  /* buffered writer over the secondary slot */
-    uint8_t target_buf[CONFIG_DELTA_WRITE_BUF_SIZE];
+    uint8_t target_buf[CONFIG_DELTA_UPDATE_WRITE_BUF_SIZE];
 };
 
 static int ctx_read_source (void *vctx, uint32_t offset, void *buf, size_t len)
@@ -83,12 +83,12 @@ static int ctx_write_target (void *vctx, const void *buf, size_t len)
     return stream_flash_buffered_write (&ctx->target, (const uint8_t *)buf, len, false);
 }
 
-int delta_flash_apply (void)
+int delta_update_flash_apply (void)
 {
     static struct delta_flash_ctx ctx;
     const struct flash_area *target_fa = NULL;
-    struct delta_header hdr;
-    struct delta_io io;
+    struct delta_update_header hdr;
+    struct delta_update_io io;
     int ret;
 
     ret = flash_area_open (SLOT0_ID, &ctx.source);
@@ -124,10 +124,10 @@ int delta_flash_apply (void)
      * this size, before erasing anything. Erasing the secondary slot destroys
      * the only other bootable image on the device; do it as late as possible.
      */
-    ret = delta_read_header (&io, &hdr);
-    if (ret != DELTA_OK)
+    ret = delta_update_read_header (&io, &hdr);
+    if (ret != DELTA_UPDATE_OK)
     {
-        LOG_ERR ("staged delta rejected: %s", delta_strerror (ret));
+        LOG_ERR ("staged delta rejected: %s", delta_update_strerror (ret));
         goto close_target;
     }
 
@@ -135,7 +135,7 @@ int delta_flash_apply (void)
     {
         LOG_ERR ("delta expects a %u byte base, slot holds %zu", hdr.source_size,
                  (size_t)ctx.source->fa_size);
-        ret = DELTA_ERR_SOURCE_SIZE;
+        ret = DELTA_UPDATE_ERR_SOURCE_SIZE;
         goto close_target;
     }
 
@@ -143,7 +143,7 @@ int delta_flash_apply (void)
     {
         LOG_ERR ("reconstructed image (%u) exceeds secondary slot (%zu)", hdr.target_size,
                  (size_t)target_fa->fa_size);
-        ret = DELTA_ERR_TARGET_SIZE;
+        ret = DELTA_UPDATE_ERR_TARGET_SIZE;
         goto close_target;
     }
 
@@ -170,10 +170,10 @@ int delta_flash_apply (void)
 
     LOG_INF ("applying delta: %u -> %u bytes", hdr.source_size, hdr.target_size);
 
-    ret = delta_apply (&io, &hdr);
-    if (ret != DELTA_OK)
+    ret = delta_update_apply (&io, &hdr);
+    if (ret != DELTA_UPDATE_OK)
     {
-        LOG_ERR ("apply failed: %s", delta_strerror (ret));
+        LOG_ERR ("apply failed: %s", delta_update_strerror (ret));
         goto close_target;
     }
 
@@ -186,7 +186,7 @@ int delta_flash_apply (void)
     }
 
     LOG_INF ("secondary slot now holds the reconstructed image");
-    ret = DELTA_OK;
+    ret = DELTA_UPDATE_OK;
 
 close_target:
     flash_area_close (target_fa);
@@ -198,7 +198,7 @@ close_source:
     return ret;
 }
 
-int delta_flash_stage_is_present (void)
+int delta_update_flash_stage_is_present (void)
 {
     const struct flash_area *fa;
     uint8_t magic[4];
@@ -218,13 +218,13 @@ int delta_flash_stage_is_present (void)
         return ret;
     }
 
-    const bool present = magic[0] == DELTA_MAGIC_0 && magic[1] == DELTA_MAGIC_1 &&
-                         magic[2] == DELTA_MAGIC_2 && magic[3] == DELTA_MAGIC_3;
+    const bool present = magic[0] == DELTA_UPDATE_MAGIC_0 && magic[1] == DELTA_UPDATE_MAGIC_1 &&
+                         magic[2] == DELTA_UPDATE_MAGIC_2 && magic[3] == DELTA_UPDATE_MAGIC_3;
 
     return present ? 1 : 0;
 }
 
-int delta_flash_stage_erase (void)
+int delta_update_flash_stage_erase (void)
 {
     const struct flash_area *fa;
     int ret;

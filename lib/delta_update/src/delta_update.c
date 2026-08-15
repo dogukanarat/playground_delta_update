@@ -1,4 +1,4 @@
-#include <delta/delta.h>
+#include <delta_update/delta_update.h>
 
 #include <string.h>
 
@@ -7,17 +7,17 @@
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
 
-LOG_MODULE_REGISTER(delta);
+LOG_MODULE_REGISTER(delta_update);
 
 /*
  * Present when built as part of the application; absent when the core is linked
  * standalone into the host unit tests.
  */
-#ifndef CONFIG_DELTA_COPY_BUF_SIZE
-#define CONFIG_DELTA_COPY_BUF_SIZE 256
+#ifndef CONFIG_DELTA_UPDATE_COPY_BUF_SIZE
+#define CONFIG_DELTA_UPDATE_COPY_BUF_SIZE 256
 #endif
 
-#define COPY_BUF_SIZE CONFIG_DELTA_COPY_BUF_SIZE
+#define COPY_BUF_SIZE CONFIG_DELTA_UPDATE_COPY_BUF_SIZE
 
 /* Header field offsets, mirroring the layout documented in delta.h. */
 #define HDR_OFF_MAGIC       0x00
@@ -39,19 +39,19 @@ LOG_MODULE_REGISTER(delta);
  */
 #define CRC32_SEED 0u
 
-static int read_delta_exact (struct delta_io *io, void *buf, size_t len)
+static int read_delta_exact (struct delta_update_io *io, void *buf, size_t len)
 {
     int ret = io->read_delta (io->ctx, buf, len);
 
-    return (ret < 0) ? DELTA_ERR_IO : DELTA_OK;
+    return (ret < 0) ? DELTA_UPDATE_ERR_IO : DELTA_UPDATE_OK;
 }
 
-static int parse_header (const uint8_t *raw, struct delta_header *out)
+static int parse_header (const uint8_t *raw, struct delta_update_header *out)
 {
-    if (raw[HDR_OFF_MAGIC + 0] != DELTA_MAGIC_0 || raw[HDR_OFF_MAGIC + 1] != DELTA_MAGIC_1 ||
-        raw[HDR_OFF_MAGIC + 2] != DELTA_MAGIC_2 || raw[HDR_OFF_MAGIC + 3] != DELTA_MAGIC_3)
+    if (raw[HDR_OFF_MAGIC + 0] != DELTA_UPDATE_MAGIC_0 || raw[HDR_OFF_MAGIC + 1] != DELTA_UPDATE_MAGIC_1 ||
+        raw[HDR_OFF_MAGIC + 2] != DELTA_UPDATE_MAGIC_2 || raw[HDR_OFF_MAGIC + 3] != DELTA_UPDATE_MAGIC_3)
     {
-        return DELTA_ERR_MAGIC;
+        return DELTA_UPDATE_ERR_MAGIC;
     }
 
     /*
@@ -64,13 +64,13 @@ static int parse_header (const uint8_t *raw, struct delta_header *out)
     if (stored_crc != actual_crc)
     {
         LOG_ERR ("header crc mismatch: stored %08x actual %08x", stored_crc, actual_crc);
-        return DELTA_ERR_HEADER_CRC;
+        return DELTA_UPDATE_ERR_HEADER_CRC;
     }
 
-    if (raw[HDR_OFF_VERSION] != DELTA_FORMAT_VERSION)
+    if (raw[HDR_OFF_VERSION] != DELTA_UPDATE_FORMAT_VERSION)
     {
         LOG_ERR ("unsupported format version %u", raw[HDR_OFF_VERSION]);
-        return DELTA_ERR_VERSION;
+        return DELTA_UPDATE_ERR_VERSION;
     }
 
     out->version = raw[HDR_OFF_VERSION];
@@ -81,16 +81,16 @@ static int parse_header (const uint8_t *raw, struct delta_header *out)
     out->target_crc = sys_get_le32 (&raw[HDR_OFF_TARGET_CRC]);
     out->command_count = sys_get_le32 (&raw[HDR_OFF_CMD_COUNT]);
 
-    return DELTA_OK;
+    return DELTA_UPDATE_OK;
 }
 
-int delta_read_header (struct delta_io *io, struct delta_header *out)
+int delta_update_read_header (struct delta_update_io *io, struct delta_update_header *out)
 {
-    uint8_t raw[DELTA_HEADER_SIZE];
+    uint8_t raw[DELTA_UPDATE_HEADER_SIZE];
     int ret;
 
     ret = read_delta_exact (io, raw, sizeof (raw));
-    if (ret != DELTA_OK)
+    if (ret != DELTA_UPDATE_OK)
     {
         return ret;
     }
@@ -103,7 +103,7 @@ int delta_read_header (struct delta_io *io, struct delta_header *out)
  * Done before a single byte is written, so a mismatched base costs nothing but
  * a read pass - the target slot is left untouched and still bootable.
  */
-static int verify_source (struct delta_io *io, const struct delta_header *hdr)
+static int verify_source (struct delta_update_io *io, const struct delta_update_header *hdr)
 {
     uint8_t buf[COPY_BUF_SIZE];
     uint32_t crc = CRC32_SEED;
@@ -115,7 +115,7 @@ static int verify_source (struct delta_io *io, const struct delta_header *hdr)
 
         if (io->read_source (io->ctx, offset, buf, chunk) < 0)
         {
-            return DELTA_ERR_IO;
+            return DELTA_UPDATE_ERR_IO;
         }
 
         crc = crc32_ieee_update (crc, buf, chunk);
@@ -125,28 +125,28 @@ static int verify_source (struct delta_io *io, const struct delta_header *hdr)
     if (crc != hdr->source_crc)
     {
         LOG_ERR ("base image mismatch: expected crc %08x, found %08x", hdr->source_crc, crc);
-        return DELTA_ERR_SOURCE_CRC;
+        return DELTA_UPDATE_ERR_SOURCE_CRC;
     }
 
-    return DELTA_OK;
+    return DELTA_UPDATE_OK;
 }
 
 /* Emit `len` bytes to the target, folding them into the running target CRC. */
-static int emit (struct delta_io *io, const void *buf, size_t len, uint32_t *crc)
+static int emit (struct delta_update_io *io, const void *buf, size_t len, uint32_t *crc)
 {
     if (io->write_target (io->ctx, buf, len) < 0)
     {
-        return DELTA_ERR_IO;
+        return DELTA_UPDATE_ERR_IO;
     }
 
     *crc = crc32_ieee_update (*crc, buf, len);
 
-    return DELTA_OK;
+    return DELTA_UPDATE_OK;
 }
 
 static int do_copy (
-    struct delta_io *io,
-    const struct delta_header *hdr,
+    struct delta_update_io *io,
+    const struct delta_update_header *hdr,
     uint32_t source_offset,
     uint32_t length,
     uint32_t *produced,
@@ -157,12 +157,12 @@ static int do_copy (
     /* Phrased to avoid overflowing uint32_t on a hostile or corrupt delta. */
     if (length > hdr->source_size || source_offset > hdr->source_size - length)
     {
-        return DELTA_ERR_RANGE;
+        return DELTA_UPDATE_ERR_RANGE;
     }
 
     if (length > hdr->target_size - *produced)
     {
-        return DELTA_ERR_TARGET_SIZE;
+        return DELTA_UPDATE_ERR_TARGET_SIZE;
     }
 
     while (length > 0)
@@ -172,11 +172,11 @@ static int do_copy (
 
         if (io->read_source (io->ctx, source_offset, buf, chunk) < 0)
         {
-            return DELTA_ERR_IO;
+            return DELTA_UPDATE_ERR_IO;
         }
 
         ret = emit (io, buf, chunk, crc);
-        if (ret != DELTA_OK)
+        if (ret != DELTA_UPDATE_OK)
         {
             return ret;
         }
@@ -186,12 +186,12 @@ static int do_copy (
         length -= chunk;
     }
 
-    return DELTA_OK;
+    return DELTA_UPDATE_OK;
 }
 
 static int do_insert (
-    struct delta_io *io,
-    const struct delta_header *hdr,
+    struct delta_update_io *io,
+    const struct delta_update_header *hdr,
     uint32_t length,
     uint32_t *produced,
     uint32_t *crc)
@@ -200,7 +200,7 @@ static int do_insert (
 
     if (length > hdr->target_size - *produced)
     {
-        return DELTA_ERR_TARGET_SIZE;
+        return DELTA_UPDATE_ERR_TARGET_SIZE;
     }
 
     while (length > 0)
@@ -209,13 +209,13 @@ static int do_insert (
         int ret;
 
         ret = read_delta_exact (io, buf, chunk);
-        if (ret != DELTA_OK)
+        if (ret != DELTA_UPDATE_OK)
         {
             return ret;
         }
 
         ret = emit (io, buf, chunk, crc);
-        if (ret != DELTA_OK)
+        if (ret != DELTA_UPDATE_OK)
         {
             return ret;
         }
@@ -224,12 +224,12 @@ static int do_insert (
         length -= chunk;
     }
 
-    return DELTA_OK;
+    return DELTA_UPDATE_OK;
 }
 
-int delta_apply (struct delta_io *io, const struct delta_header *header)
+int delta_update_apply (struct delta_update_io *io, const struct delta_update_header *header)
 {
-    struct delta_header hdr;
+    struct delta_update_header hdr;
     uint32_t produced = 0;
     uint32_t crc = CRC32_SEED;
     uint8_t operands[8];
@@ -238,8 +238,8 @@ int delta_apply (struct delta_io *io, const struct delta_header *header)
 
     if (header == NULL)
     {
-        ret = delta_read_header (io, &hdr);
-        if (ret != DELTA_OK)
+        ret = delta_update_read_header (io, &hdr);
+        if (ret != DELTA_UPDATE_OK)
         {
             return ret;
         }
@@ -250,7 +250,7 @@ int delta_apply (struct delta_io *io, const struct delta_header *header)
     }
 
     ret = verify_source (io, &hdr);
-    if (ret != DELTA_OK)
+    if (ret != DELTA_UPDATE_OK)
     {
         return ret;
     }
@@ -258,16 +258,16 @@ int delta_apply (struct delta_io *io, const struct delta_header *header)
     for (uint32_t i = 0; i < hdr.command_count; i++)
     {
         ret = read_delta_exact (io, &op, sizeof (op));
-        if (ret != DELTA_OK)
+        if (ret != DELTA_UPDATE_OK)
         {
             return ret;
         }
 
         switch (op)
         {
-        case DELTA_OP_COPY:
+        case DELTA_UPDATE_OP_COPY:
             ret = read_delta_exact (io, operands, 8);
-            if (ret != DELTA_OK)
+            if (ret != DELTA_UPDATE_OK)
             {
                 return ret;
             }
@@ -281,9 +281,9 @@ int delta_apply (struct delta_io *io, const struct delta_header *header)
                 &crc);
             break;
 
-        case DELTA_OP_INSERT:
+        case DELTA_UPDATE_OP_INSERT:
             ret = read_delta_exact (io, operands, 4);
-            if (ret != DELTA_OK)
+            if (ret != DELTA_UPDATE_OK)
             {
                 return ret;
             }
@@ -291,17 +291,17 @@ int delta_apply (struct delta_io *io, const struct delta_header *header)
             ret = do_insert (io, &hdr, sys_get_le32 (&operands[0]), &produced, &crc);
             break;
 
-        case DELTA_OP_END:
+        case DELTA_UPDATE_OP_END:
             /* The count in the header promised more commands than the stream holds. */
             LOG_ERR ("END after %u of %u commands", i, hdr.command_count);
-            return DELTA_ERR_TRUNCATED;
+            return DELTA_UPDATE_ERR_TRUNCATED;
 
         default:
             LOG_ERR ("unknown opcode %u at command %u", op, i);
-            return DELTA_ERR_OPCODE;
+            return DELTA_UPDATE_ERR_OPCODE;
         }
 
-        if (ret != DELTA_OK)
+        if (ret != DELTA_UPDATE_OK)
         {
             return ret;
         }
@@ -312,60 +312,60 @@ int delta_apply (struct delta_io *io, const struct delta_header *header)
      * "the stream was cut short at a command boundary".
      */
     ret = read_delta_exact (io, &op, sizeof (op));
-    if (ret != DELTA_OK)
+    if (ret != DELTA_UPDATE_OK)
     {
         return ret;
     }
 
-    if (op != DELTA_OP_END)
+    if (op != DELTA_UPDATE_OP_END)
     {
-        return DELTA_ERR_TRUNCATED;
+        return DELTA_UPDATE_ERR_TRUNCATED;
     }
 
     if (produced != hdr.target_size)
     {
         LOG_ERR ("produced %u bytes, expected %u", produced, hdr.target_size);
-        return DELTA_ERR_TARGET_SIZE;
+        return DELTA_UPDATE_ERR_TARGET_SIZE;
     }
 
     if (crc != hdr.target_crc)
     {
         LOG_ERR ("target crc mismatch: expected %08x, produced %08x", hdr.target_crc, crc);
-        return DELTA_ERR_TARGET_CRC;
+        return DELTA_UPDATE_ERR_TARGET_CRC;
     }
 
     LOG_INF ("reconstructed %u bytes from %u commands", produced, hdr.command_count);
 
-    return DELTA_OK;
+    return DELTA_UPDATE_OK;
 }
 
-const char *delta_strerror (int err)
+const char *delta_update_strerror (int err)
 {
     switch (err)
     {
-    case DELTA_OK:
+    case DELTA_UPDATE_OK:
         return "ok";
-    case DELTA_ERR_IO:
+    case DELTA_UPDATE_ERR_IO:
         return "io error";
-    case DELTA_ERR_MAGIC:
+    case DELTA_UPDATE_ERR_MAGIC:
         return "not a DLTA delta";
-    case DELTA_ERR_VERSION:
+    case DELTA_UPDATE_ERR_VERSION:
         return "unsupported format version";
-    case DELTA_ERR_HEADER_CRC:
+    case DELTA_UPDATE_ERR_HEADER_CRC:
         return "corrupt header";
-    case DELTA_ERR_SOURCE_SIZE:
+    case DELTA_UPDATE_ERR_SOURCE_SIZE:
         return "base image has unexpected size";
-    case DELTA_ERR_SOURCE_CRC:
+    case DELTA_UPDATE_ERR_SOURCE_CRC:
         return "delta does not match the running image";
-    case DELTA_ERR_TARGET_CRC:
+    case DELTA_UPDATE_ERR_TARGET_CRC:
         return "reconstructed image failed crc";
-    case DELTA_ERR_TARGET_SIZE:
+    case DELTA_UPDATE_ERR_TARGET_SIZE:
         return "reconstructed image has wrong size";
-    case DELTA_ERR_OPCODE:
+    case DELTA_UPDATE_ERR_OPCODE:
         return "unknown opcode";
-    case DELTA_ERR_RANGE:
+    case DELTA_UPDATE_ERR_RANGE:
         return "copy outside base image";
-    case DELTA_ERR_TRUNCATED:
+    case DELTA_UPDATE_ERR_TRUNCATED:
         return "delta truncated";
     default:
         return "unknown error";

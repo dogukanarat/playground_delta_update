@@ -6,7 +6,7 @@
 # root Kconfig.
 #
 
-menuconfig DELTA
+menuconfig DELTA_UPDATE
 	bool "Delta update library"
 	select CRC
 	help
@@ -17,18 +17,18 @@ menuconfig DELTA
 	  result is MCUboot's job, and the security argument rests entirely on
 	  its signature check - see docs/requirements.md REQ-SEC-1.
 
-if DELTA
+if DELTA_UPDATE
 
-config DELTA_COPY_BUF_SIZE
+config DELTA_UPDATE_COPY_BUF_SIZE
 	int "Bounce buffer size for COPY commands (bytes)"
 	default 256
 	range 32 4096
 	help
 	  COPY commands stream from the base image through this buffer. Larger
 	  is faster and costs stack; this buffer is allocated on the stack of
-	  whichever thread calls delta_apply().
+	  whichever thread calls delta_update_apply().
 
-config DELTA_FLASH
+config DELTA_UPDATE_FLASH
 	bool "Flash-backed delta application"
 	depends on FLASH && FLASH_MAP && STREAM_FLASH
 	default y
@@ -40,9 +40,9 @@ config DELTA_FLASH
 	  Disable this to build only the transport-agnostic format core, which
 	  is what the host unit tests link against.
 
-config DELTA_WRITE_BUF_SIZE
+config DELTA_UPDATE_WRITE_BUF_SIZE
 	int "stream_flash write buffer size (bytes)"
-	depends on DELTA_FLASH
+	depends on DELTA_UPDATE_FLASH
 	default 512
 	range 32 4096
 	help
@@ -58,4 +58,4 @@ config DELTA_WRITE_BUF_SIZE
 	  slots - the base image is read while the target slot is written, so
 	  neither slot is free to hold the delta.
 
-endif # DELTA
+endif # DELTA_UPDATE

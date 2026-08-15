@@ -24,7 +24,7 @@ after reconstruction is stock MCUboot behaviour and inherits its guarantees.
 ## 2. Functional
 
 **REQ-F-1** — A delta shall reconstruct the target image byte-for-byte.
-*Verified* by `tests/delta` (`test_round_trip_matches_python`) and by
+*Verified* by `tests/delta_update` (`test_round_trip_matches_python`) and by
 `delta.py generate`, which applies every delta it produces before writing it out.
 
 **REQ-F-2** — A delta shall be applicable only to the exact base image it was generated
@@ -71,7 +71,7 @@ and the system must support that fallback.
 
 **REQ-R-4** — Peak RAM during apply shall be bounded and independent of image size.
 Structural: the applier streams through two fixed buffers
-(`CONFIG_DELTA_COPY_BUF_SIZE`, `CONFIG_DELTA_WRITE_BUF_SIZE`). No allocation, no
+(`CONFIG_DELTA_UPDATE_COPY_BUF_SIZE`, `CONFIG_DELTA_UPDATE_WRITE_BUF_SIZE`). No allocation, no
 whole-image buffering. **Not yet measured.**
 
 ## 4. Security

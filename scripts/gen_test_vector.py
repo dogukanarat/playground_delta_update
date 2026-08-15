@@ -2,7 +2,7 @@
 """Regenerate the C test vector from the Python delta generator.
 
 The point of this file is cross-implementation agreement. The unit test in
-tests/delta links the C applier against a delta that was produced by the
+tests/delta_update links the C applier against a delta that was produced by the
 Python generator, so a divergence between the two implementations - a struct
 packing slip, an endianness mistake, a CRC seeded differently - fails the build
 instead of failing in the field.
@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import delta  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-OUT = REPO / "tests" / "delta" / "src" / "test_vector.h"
+OUT = REPO / "tests" / "delta_update" / "src" / "test_vector.h"
 
 
 def make_images() -> tuple[bytes, bytes]:

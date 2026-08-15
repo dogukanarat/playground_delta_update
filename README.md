@@ -22,17 +22,17 @@ a more interesting set of failure modes.
 
 ## Layout
 
-The library and the demo are deliberately separate. `lib/delta` is a self-contained Zephyr
+The library and the demo are deliberately separate. `lib/delta_update` is a self-contained Zephyr
 module that knows nothing about the application; the demo consumes it through
-`ZEPHYR_EXTRA_MODULES` and reaches it only via `<delta/delta.h>`.
+`ZEPHYR_EXTRA_MODULES` and reaches it only via `<delta_update/delta_update.h>`.
 
 | Path | What it is |
 | --- | --- |
-| `lib/delta/` | **The library** — a standalone Zephyr module. See its own README |
+| `lib/delta_update/` | **The library** — a standalone Zephyr module. See its own README |
 | `src/`, `include/` | **The demo app** — boot reporting, the `delta` shell command, update policy |
 | `scripts/delta.py` | Host tool — generate, inspect, and apply deltas |
 | `boards/` | Flash layouts; the staging partition is the interesting part |
-| `tests/delta/` | Unit tests for the format, mostly the rejection paths |
+| `tests/delta_update/` | Unit tests for the format, mostly the rejection paths |
 | `docs/requirements.md` | Requirements being developed from these experiments |
 
 The split is worth preserving. The library reconstructs an image and has no opinion about

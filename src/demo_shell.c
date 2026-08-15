@@ -15,10 +15,10 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/reboot.h>
 
-#include <delta/delta.h>
+#include <delta_update/delta_update.h>
 
-#ifdef CONFIG_DELTA_FLASH
-#include <delta/delta_flash.h>
+#ifdef CONFIG_DELTA_UPDATE_FLASH
+#include <delta_update/delta_update_flash.h>
 #endif
 
 #ifdef CONFIG_APP_DELTA_SHELL
@@ -27,11 +27,11 @@
 
 LOG_MODULE_REGISTER(demo_shell, LOG_LEVEL_INF);
 
-#ifdef CONFIG_DELTA_FLASH
+#ifdef CONFIG_DELTA_UPDATE_FLASH
 
 void demo_apply_staged_delta (void)
 {
-    const int staged = delta_flash_stage_is_present ();
+    const int staged = delta_update_flash_stage_is_present ();
 
     if (staged < 0)
     {
@@ -45,11 +45,11 @@ void demo_apply_staged_delta (void)
         return;
     }
 
-    const int ret = delta_flash_apply ();
+    const int ret = delta_update_flash_apply ();
 
-    if (ret != DELTA_OK)
+    if (ret != DELTA_UPDATE_OK)
     {
-        LOG_ERR ("staged delta not applied: %s", delta_strerror (ret));
+        LOG_ERR ("staged delta not applied: %s", delta_update_strerror (ret));
 
         /*
          * Left in place on purpose. A delta that fails because it targets a
@@ -62,14 +62,14 @@ void demo_apply_staged_delta (void)
     LOG_INF ("delta applied; run `delta upgrade` to request a swap");
 }
 
-#else /* !CONFIG_DELTA_FLASH */
+#else /* !CONFIG_DELTA_UPDATE_FLASH */
 
 void demo_apply_staged_delta (void)
 {
-    LOG_WRN ("built without CONFIG_DELTA_FLASH - nothing to apply from");
+    LOG_WRN ("built without CONFIG_DELTA_UPDATE_FLASH - nothing to apply from");
 }
 
-#endif /* CONFIG_DELTA_FLASH */
+#endif /* CONFIG_DELTA_UPDATE_FLASH */
 
 #ifdef CONFIG_APP_DELTA_SHELL
 
@@ -121,18 +121,18 @@ static int cmd_upgrade (const struct shell *sh, size_t argc, char **argv)
 
 #endif /* CONFIG_MCUBOOT_IMG_MANAGER */
 
-#ifdef CONFIG_DELTA_FLASH
+#ifdef CONFIG_DELTA_UPDATE_FLASH
 
 static int cmd_apply (const struct shell *sh, size_t argc, char **argv)
 {
     ARG_UNUSED (argc);
     ARG_UNUSED (argv);
 
-    const int ret = delta_flash_apply ();
+    const int ret = delta_update_flash_apply ();
 
-    if (ret != DELTA_OK)
+    if (ret != DELTA_UPDATE_OK)
     {
-        shell_error (sh, "apply failed: %s (%d)", delta_strerror (ret), ret);
+        shell_error (sh, "apply failed: %s (%d)", delta_update_strerror (ret), ret);
         return ret;
     }
 
@@ -146,7 +146,7 @@ static int cmd_erase (const struct shell *sh, size_t argc, char **argv)
     ARG_UNUSED (argc);
     ARG_UNUSED (argv);
 
-    const int ret = delta_flash_stage_erase ();
+    const int ret = delta_update_flash_stage_erase ();
 
     if (ret != 0)
     {
@@ -165,7 +165,7 @@ static int cmd_status (const struct shell *sh, size_t argc, char **argv)
     ARG_UNUSED (argv);
 
     shell_print (sh, "version:   %s", APP_VERSION_STRING);
-    shell_print (sh, "staged:    %d", delta_flash_stage_is_present ());
+    shell_print (sh, "staged:    %d", delta_update_flash_stage_is_present ());
 
 #ifdef CONFIG_MCUBOOT_IMG_MANAGER
     shell_print (sh, "confirmed: %d", boot_is_img_confirmed ());
@@ -176,12 +176,12 @@ static int cmd_status (const struct shell *sh, size_t argc, char **argv)
     return 0;
 }
 
-#endif /* CONFIG_DELTA_FLASH */
+#endif /* CONFIG_DELTA_UPDATE_FLASH */
 
 /* clang-format off */
 SHELL_STATIC_SUBCMD_SET_CREATE(
     delta_cmds,
-#ifdef CONFIG_DELTA_FLASH
+#ifdef CONFIG_DELTA_UPDATE_FLASH
     SHELL_CMD(status,  NULL, "Show version, confirmation and staging state", cmd_status),
     SHELL_CMD(apply,   NULL, "Rebuild the secondary slot from the staged delta", cmd_apply),
     SHELL_CMD(erase,   NULL, "Erase the staging partition", cmd_erase),
