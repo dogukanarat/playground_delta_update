@@ -1,0 +1,242 @@
+/*
+ * Flash-backed wiring for the ZPAT applier.
+ *
+ *   base image  <- primary slot   (random access, read-only, currently running)
+ *   patch       <- staging area   (sequential read)
+ *   new image   -> secondary slot (sequential write, erased first)
+ *
+ * The three-area split is forced by the algorithm: COPY commands read the base
+ * image while the target is being written, so the base cannot be overwritten in
+ * place, and neither slot is free to hold the patch. That third partition is
+ * the real cost of delta update, and it is why the flash budget - not the diff
+ * algorithm - is usually what decides whether this technique fits a product.
+ */
+
+#include "zpatch_flash.h"
+
+#include <errno.h>
+#include <stdbool.h>
+
+#include <zephyr/devicetree.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/storage/flash_map.h>
+#include <zephyr/storage/stream_flash.h>
+#include <zephyr/sys/util.h>
+
+LOG_MODULE_REGISTER(zpatch_flash);
+
+#define SLOT0_ID FIXED_PARTITION_ID(slot0_partition)
+#define SLOT1_ID FIXED_PARTITION_ID(slot1_partition)
+
+/*
+ * FIXED_PARTITION_ID() needs a devicetree nodelabel token, not a string, so the
+ * staging partition's name is fixed here rather than being a Kconfig string.
+ * Every board overlay in boards/ must therefore label its staging partition
+ * `patch_partition`.
+ */
+#define STAGE_ID FIXED_PARTITION_ID(patch_partition)
+
+struct zpatch_flash_ctx
+{
+    const struct flash_area *source; /* primary slot, read-only */
+    const struct flash_area *patch;  /* staging area */
+    uint32_t patch_offset;           /* sequential cursor into `patch` */
+    struct stream_flash_ctx target;  /* buffered writer over the secondary slot */
+    uint8_t target_buf[CONFIG_ZPATCH_WRITE_BUF_SIZE];
+};
+
+static int ctx_read_source (void *vctx, uint32_t offset, void *buf, size_t len)
+{
+    struct zpatch_flash_ctx *ctx = vctx;
+
+    return flash_area_read (ctx->source, offset, buf, len);
+}
+
+static int ctx_read_patch (void *vctx, void *buf, size_t len)
+{
+    struct zpatch_flash_ctx *ctx = vctx;
+    int ret;
+
+    if (ctx->patch_offset + len > ctx->patch->fa_size)
+    {
+        return -EINVAL;
+    }
+
+    ret = flash_area_read (ctx->patch, ctx->patch_offset, buf, len);
+    if (ret == 0)
+    {
+        ctx->patch_offset += len;
+    }
+
+    return ret;
+}
+
+/*
+ * stream_flash handles the part that bites everyone writing images by hand: the
+ * target slot can only be programmed in write-block-size units, but COPY and
+ * INSERT produce arbitrary lengths. It buffers, and flushes aligned chunks.
+ */
+static int ctx_write_target (void *vctx, const void *buf, size_t len)
+{
+    struct zpatch_flash_ctx *ctx = vctx;
+
+    return stream_flash_buffered_write (&ctx->target, (const uint8_t *)buf, len, false);
+}
+
+int zpatch_flash_apply (void)
+{
+    static struct zpatch_flash_ctx ctx;
+    const struct flash_area *target_fa = NULL;
+    struct zpatch_header hdr;
+    struct zpatch_io io;
+    int ret;
+
+    ret = flash_area_open (SLOT0_ID, &ctx.source);
+    if (ret != 0)
+    {
+        LOG_ERR ("cannot open primary slot: %d", ret);
+        return ret;
+    }
+
+    ret = flash_area_open (STAGE_ID, &ctx.patch);
+    if (ret != 0)
+    {
+        LOG_ERR ("cannot open staging partition: %d", ret);
+        goto close_source;
+    }
+
+    ret = flash_area_open (SLOT1_ID, &target_fa);
+    if (ret != 0)
+    {
+        LOG_ERR ("cannot open secondary slot: %d", ret);
+        goto close_patch;
+    }
+
+    ctx.patch_offset = 0;
+
+    io.read_source = ctx_read_source;
+    io.read_patch = ctx_read_patch;
+    io.write_target = ctx_write_target;
+    io.ctx = &ctx;
+
+    /*
+     * Validate the header, and check the patch was built against an image of
+     * this size, before erasing anything. Erasing the secondary slot destroys
+     * the only other bootable image on the device; do it as late as possible.
+     */
+    ret = zpatch_read_header (&io, &hdr);
+    if (ret != ZPATCH_OK)
+    {
+        LOG_ERR ("staged patch rejected: %s", zpatch_strerror (ret));
+        goto close_target;
+    }
+
+    if (hdr.source_size > ctx.source->fa_size)
+    {
+        LOG_ERR ("patch expects a %u byte base, slot holds %zu", hdr.source_size,
+                 (size_t)ctx.source->fa_size);
+        ret = ZPATCH_ERR_SOURCE_SIZE;
+        goto close_target;
+    }
+
+    if (hdr.target_size > target_fa->fa_size)
+    {
+        LOG_ERR ("reconstructed image (%u) exceeds secondary slot (%zu)", hdr.target_size,
+                 (size_t)target_fa->fa_size);
+        ret = ZPATCH_ERR_TARGET_SIZE;
+        goto close_target;
+    }
+
+    ret = stream_flash_init (
+        &ctx.target,
+        flash_area_get_device (target_fa),
+        ctx.target_buf,
+        sizeof (ctx.target_buf),
+        target_fa->fa_off,
+        target_fa->fa_size,
+        NULL);
+    if (ret != 0)
+    {
+        LOG_ERR ("stream_flash_init failed: %d", ret);
+        goto close_target;
+    }
+
+    ret = flash_area_erase (target_fa, 0, target_fa->fa_size);
+    if (ret != 0)
+    {
+        LOG_ERR ("cannot erase secondary slot: %d", ret);
+        goto close_target;
+    }
+
+    LOG_INF ("applying patch: %u -> %u bytes", hdr.source_size, hdr.target_size);
+
+    ret = zpatch_apply (&io, &hdr);
+    if (ret != ZPATCH_OK)
+    {
+        LOG_ERR ("apply failed: %s", zpatch_strerror (ret));
+        goto close_target;
+    }
+
+    /* Flush whatever is left in the write buffer before anyone trusts the slot. */
+    ret = stream_flash_buffered_write (&ctx.target, NULL, 0, true);
+    if (ret != 0)
+    {
+        LOG_ERR ("final flush failed: %d", ret);
+        goto close_target;
+    }
+
+    LOG_INF ("secondary slot now holds the reconstructed image");
+    ret = ZPATCH_OK;
+
+close_target:
+    flash_area_close (target_fa);
+close_patch:
+    flash_area_close (ctx.patch);
+close_source:
+    flash_area_close (ctx.source);
+
+    return ret;
+}
+
+int zpatch_flash_stage_is_present (void)
+{
+    const struct flash_area *fa;
+    uint8_t magic[4];
+    int ret;
+
+    ret = flash_area_open (STAGE_ID, &fa);
+    if (ret != 0)
+    {
+        return ret;
+    }
+
+    ret = flash_area_read (fa, 0, magic, sizeof (magic));
+    flash_area_close (fa);
+
+    if (ret != 0)
+    {
+        return ret;
+    }
+
+    const bool present = magic[0] == ZPATCH_MAGIC_0 && magic[1] == ZPATCH_MAGIC_1 &&
+                         magic[2] == ZPATCH_MAGIC_2 && magic[3] == ZPATCH_MAGIC_3;
+
+    return present ? 1 : 0;
+}
+
+int zpatch_flash_stage_erase (void)
+{
+    const struct flash_area *fa;
+    int ret;
+
+    ret = flash_area_open (STAGE_ID, &fa);
+    if (ret != 0)
+    {
+        return ret;
+    }
+
+    ret = flash_area_erase (fa, 0, fa->fa_size);
+    flash_area_close (fa);
+
+    return ret;
+}

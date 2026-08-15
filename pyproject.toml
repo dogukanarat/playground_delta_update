@@ -1,0 +1,24 @@
+# Host tooling only. The firmware build is driven by west/CMake and knows
+# nothing about this file.
+#
+# The tools in scripts/ are intentionally stdlib-only: a patch generator that
+# needs a dependency tree is a patch generator that stops working in two years,
+# and this one has to keep producing byte-identical output for as long as any
+# fielded device might still be running an old base image.
+
+[project]
+name = "zpatch-tools"
+version = "1.0.0"
+description = "Host tooling for the Zephyr patch-update playground"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"

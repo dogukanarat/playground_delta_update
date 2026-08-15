@@ -1,0 +1,74 @@
+/*
+ * Flash layout for the host-simulated target.
+ *
+ * This is the reference layout for the playground: everything is explicit, and
+ * the whole update cycle can be exercised without hardware.
+ *
+ *   0x000000  +----------------+
+ *             | boot     64K   |  MCUboot
+ *   0x010000  +----------------+
+ *             | slot0   512K   |  running image, and the COPY source
+ *   0x090000  +----------------+
+ *             | slot1   512K   |  reconstructed image
+ *   0x110000  +----------------+
+ *             | patch   256K   |  staged .zpat
+ *   0x150000  +----------------+
+ *             | storage  64K   |
+ *   0x160000  +----------------+
+ *
+ * Note what the third area costs: 256K of flash permanently reserved so that a
+ * patch can be held while both slots are in use. A delta update only pays for
+ * itself when patches are much smaller than images *and* that reservation is
+ * affordable. Sizing `patch` is a real design decision - too small and large
+ * updates cannot be delivered as patches at all, and must fall back to a full
+ * image transfer.
+ *
+ * Deleted nodes below come from the upstream native_sim devicetree. If a Zephyr
+ * bump renames or drops one of them, dtc will complain here first - confirm
+ * against zephyr/boards/native/native_sim/native_sim.dts.
+ */
+
+/delete-node/ &boot_partition;
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &scratch_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+    reg = <0x00000000 DT_SIZE_K(2048)>;
+
+    partitions {
+        compatible = "fixed-partitions";
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        boot_partition: partition@0 {
+            label = "mcuboot";
+            reg = <0x00000000 DT_SIZE_K(64)>;
+        };
+
+        slot0_partition: partition@10000 {
+            label = "image-0";
+            reg = <0x00010000 DT_SIZE_K(512)>;
+        };
+
+        slot1_partition: partition@90000 {
+            label = "image-1";
+            reg = <0x00090000 DT_SIZE_K(512)>;
+        };
+
+        /*
+         * Must be labelled `patch_partition`: zpatch_flash.c locates it by
+         * devicetree nodelabel, not by Kconfig string.
+         */
+        patch_partition: partition@110000 {
+            label = "patch";
+            reg = <0x00110000 DT_SIZE_K(256)>;
+        };
+
+        storage_partition: partition@150000 {
+            label = "storage";
+            reg = <0x00150000 DT_SIZE_K(64)>;
+        };
+    };
+};

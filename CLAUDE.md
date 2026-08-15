@@ -17,12 +17,16 @@ Treat requirements and configuration as first-class deliverables here, not as sc
 the code. When a behavior is discovered experimentally, the finding belongs in the requirements
 document, not only in a commit message.
 
-## Status: greenfield
+## Status: scaffolded, not yet built
 
-As of this file's creation the directory is **empty and not a git repository**. Everything below
-under "Intended layout" and "Workflow" describes conventions to establish, not structure to
-discover. Update this file to describe reality as soon as reality exists — and delete this section
-once it does.
+The tree is written but **has never been compiled** — there is no Zephyr workspace here yet
+(`west init -l . && west update` creates one). Treat the C and the board overlays as unverified:
+they are careful, not proven. The Python tooling *is* verified — its round trip and rejection paths
+were exercised on the host.
+
+Practical consequence: `zephyr/*` includes will not resolve, so clangd/IDE diagnostics on
+`src/**.c` are dominated by missing-header noise. Don't chase those. Real problems in this tree
+look like Kconfig/devicetree mismatches, not undeclared `LOG_INF`.
 
 ## Environment reality check
 
@@ -37,23 +41,41 @@ At last check: `west`, `arm-none-eabi-gcc`, and `imgtool` were absent and `ZEPHY
 than running a build that will fail confusingly — the usual fix is activating the west workspace's
 virtualenv and sourcing `zephyr/zephyr-env.sh`.
 
-## Intended layout
+## The one invariant
 
-- `scripts/` — Python tooling (patch generation, image packaging, update driver).
-- `boards/` — per-board `.overlay` / `.conf` fragments, including flash partition layout.
-- `docs/` or `requirements/` — the requirements being developed.
-- `prj.conf`, `sysbuild.conf`, `CMakeLists.txt` — the Zephyr application itself.
+**`src/delta/zpatch.h` is the single source of truth for the ZPAT wire format.** Three things
+implement it and must agree byte for byte:
+
+- `src/delta/zpatch.c` — the device applier
+- `scripts/zpatch.py` — the host generator *and* a reference applier
+- `tests/zpatch/src/test_vector.h` — generated, committed, feeds Python output into the C applier
+
+Change the format and you change all three. Always re-run `python3 scripts/gen_test_vector.py`
+afterwards; the test vector is what makes a divergence fail the build instead of failing in the
+field. CRC32s are seeded at 0 so Zephyr's `crc32_ieee_update()` and Python's `zlib.crc32()`
+produce identical values — don't "fix" that seed.
 
 ## Workflow
 
-Standard Zephyr/MCUboot commands apply; there is no custom wrapper yet:
+Standard Zephyr/MCUboot commands; there is no custom wrapper:
 
 ```sh
-west build -b <board> . --sysbuild        # sysbuild pulls in MCUboot as a sibling image
+west init -l . && west update             # first time only
+west build -b native_sim --sysbuild .
 west build -t menuconfig                  # inspect resolved Kconfig
-west flash
-twister -T . -p <board>                   # test runs
+twister -T tests -p native_sim            # format unit tests, no hardware needed
 ```
+
+Host tooling needs no Zephyr and runs today:
+
+```sh
+python3 scripts/zpatch.py generate --source old.bin --target new.bin --output p.zpat
+python3 scripts/zpatch.py info p.zpat
+```
+
+Prove changes on `native_sim` before hardware. `boards/esp32s3_devkitc.overlay` carries
+**unverified flash offsets** and a warning to match — a wrong layout there bricks a device into
+serial recovery.
 
 Use `--sysbuild` from the start. Patch update is inherently a *two-image* problem (bootloader +
 app, plus slot layout), and a non-sysbuild build hides exactly the part being studied.
@@ -63,11 +85,17 @@ app, plus slot layout), and a non-sysbuild build hides exactly the part being st
 - **Partition layout is the constraint.** Delta update needs somewhere to stage the patch in
   addition to the two image slots. Whenever a build breaks in a confusing way, check the devicetree
   partitions before checking the C.
-- **A patch is only valid against one exact source image.** Any Python tooling that produces or
-  applies a patch must pin and verify the base image version/hash; a mismatched base is the
-  failure mode most worth designing against.
+- **A patch is only valid against one exact source image.** Base identity is checked *before* the
+  secondary slot is erased, so a mis-targeted patch costs a read pass and leaves the device
+  bootable. Preserve that ordering in any change to `zpatch_flash_apply()`.
 - **Keep the "old" image reproducible.** Delta update cannot be tested without a byte-identical
-  prior build to diff from. Archive built images rather than rebuilding them.
+  prior build to diff from. Archive built images rather than rebuilding them; this is also why
+  `west.yml` pins Zephyr.
+- **CRC32 is integrity, never authenticity.** MCUboot's signature check on the reconstructed image
+  is the security boundary. Don't add crypto to the patch format to "harden" it — see
+  `docs/requirements.md` REQ-SEC-1 for why the applier is allowed to be this simple.
+- **Style is house style, not upstream Zephyr.** 4-space indent, Allman braces, 100 columns, per
+  `.clang-format` (copied from `../iot-endpoint`). Kconfig files still use tabs.
 
 ## Related work
 

@@ -1,0 +1,64 @@
+/*
+ * ESP32-S3-DevKitC-1 (N16R8: 16 MB flash) - hardware target.
+ *
+ * !! UNVERIFIED OFFSETS !!
+ *
+ * This layout is a starting point, not a checked one. Before flashing, diff it
+ * against the in-tree board devicetree:
+ *
+ *   zephyr/boards/espressif/esp32s3_devkitc/*.dts{,i}
+ *   modules/hal/espressif/zephyr/esp32s3/dts/*.dtsi
+ *
+ * ESP32-S3 is not a blank canvas: the ROM bootloader expects the second-stage
+ * bootloader at a fixed offset, and the in-tree partition table already encodes
+ * that. Getting this wrong produces a device that will not boot and needs
+ * recovery over serial. Confirm before you flash, and prefer proving the update
+ * cycle on native_sim first.
+ *
+ * Intended shape - generous, because 16 MB is not the constraint here:
+ *
+ *   boot      64K
+ *   slot0      4M   running image / COPY source
+ *   slot1      4M   reconstructed image
+ *   patch      1M   staged .zpat
+ *   storage  ...    remainder
+ *
+ * Sizing note: `patch` at 1M against a 4M slot means a patch may be up to ~25%
+ * of a full image before delta delivery stops being possible. Whether that is
+ * generous or stingy depends entirely on how much the firmware actually churns
+ * between releases - measure it with `zpatch.py info` over real release pairs
+ * rather than guessing.
+ */
+
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+    partitions {
+        compatible = "fixed-partitions";
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        slot0_partition: partition@10000 {
+            label = "image-0";
+            reg = <0x00010000 DT_SIZE_M(4)>;
+        };
+
+        slot1_partition: partition@410000 {
+            label = "image-1";
+            reg = <0x00410000 DT_SIZE_M(4)>;
+        };
+
+        /* Nodelabel must stay `patch_partition`; see zpatch_flash.c. */
+        patch_partition: partition@810000 {
+            label = "patch";
+            reg = <0x00810000 DT_SIZE_M(1)>;
+        };
+
+        storage_partition: partition@910000 {
+            label = "storage";
+            reg = <0x00910000 DT_SIZE_M(1)>;
+        };
+    };
+};

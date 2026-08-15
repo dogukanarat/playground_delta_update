@@ -1,0 +1,59 @@
+#
+# Application-level options for the patch-update playground.
+#
+source "Kconfig.zephyr"
+
+menu "Patch update playground"
+
+config ZPATCH_FLASH
+	bool "Flash-backed patch application"
+	depends on FLASH && FLASH_MAP && STREAM_FLASH
+	default y
+	help
+	  Build the glue that reads the base image from the primary slot,
+	  reads the patch from the staging partition, and writes the
+	  reconstructed image into the secondary slot.
+
+	  Disable this to build only the transport-agnostic format core,
+	  which is what the host unit tests link against.
+
+config ZPATCH_COPY_BUF_SIZE
+	int "Bounce buffer size for COPY commands (bytes)"
+	default 256
+	range 32 4096
+	help
+	  COPY commands stream from the base image through this buffer. Larger
+	  is faster and costs stack; this buffer is allocated on the stack of
+	  whichever thread calls zpatch_apply().
+
+config ZPATCH_WRITE_BUF_SIZE
+	int "stream_flash write buffer size (bytes)"
+	depends on ZPATCH_FLASH
+	default 512
+	range 32 4096
+	help
+	  Staging buffer used to turn the applier's arbitrary-length output into
+	  write-block-size-aligned programming operations on the secondary slot.
+
+	  Must be a multiple of the target flash's write block size. This buffer
+	  is statically allocated, not on the stack.
+
+	  Note the staging partition itself is *not* configurable here: it is
+	  located by devicetree nodelabel, so each board overlay must label it
+	  `patch_partition`. It has to be a third area, distinct from both image
+	  slots - the base image is read while the target slot is written, so
+	  neither slot is free to hold the patch.
+
+config ZPATCH_APPLY_ON_BOOT
+	bool "Apply a staged patch during application startup"
+	depends on ZPATCH_FLASH
+	default y
+	help
+	  Demo behaviour: on boot, if the staging partition holds a valid patch
+	  whose base matches the running image, reconstruct into the secondary
+	  slot and request an MCUboot swap.
+
+	  This is deliberately simplistic. Production designs apply the patch
+	  under an explicit update state machine, not implicitly at startup.
+
+endmenu

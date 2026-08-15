@@ -1,0 +1,43 @@
+# Kept deliberately in sync with .clang-format (4-space indent, 100 columns).
+# Zephyr upstream uses tabs at width 8; this repo follows the author's house
+# style instead, matching ../iot-endpoint.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+max_line_length = 100
+
+[*.{c,h}]
+indent_style = space
+indent_size = 4
+
+[*.py]
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+[*.md]
+# Two trailing spaces are a hard line break in Markdown.
+trim_trailing_whitespace = false
+
+# Kconfig is whitespace-sensitive in help blocks and upstream Zephyr uses tabs
+# throughout; deviating here makes fragments hard to move in and out of tree.
+[Kconfig*]
+indent_style = tab
+indent_size = 8
+
+[Makefile]
+indent_style = tab
+
+[*.{conf,overlay,dts,dtsi,cmake}]
+indent_size = 4
+
+[CMakeLists.txt]
+indent_size = 4

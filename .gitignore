@@ -1,0 +1,28 @@
+# Zephyr / west
+build/
+build-*/
+twister-out/
+twister-out*/
+zephyrproject/
+.west/
+
+# Build artifacts kept out of git; see docs/requirements.md on why the *release*
+# images still need archiving somewhere durable (a patch is only valid against
+# one exact base image).
+releases/
+*.zpat
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Editors / OS
+.vscode/
+.idea/
+.cache/
+.DS_Store

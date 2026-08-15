@@ -1,0 +1,31 @@
+# T2 ("star") topology: this repo is the manifest repo, Zephyr is imported as a
+# project underneath it. Bootstrap with:
+#
+#   west init -l .
+#   west update
+#
+# The revision is pinned on purpose. Delta update is only meaningful when the
+# base image is reproducible, and an unpinned Zephyr silently changes the bytes
+# of every build. Bump this deliberately, and re-archive base images when you do.
+manifest:
+  version: "0.13"
+
+  remotes:
+    - name: upstream
+      url-base: https://github.com/zephyrproject-rtos
+
+  projects:
+    - name: zephyr
+      remote: upstream
+      revision: v4.1.0
+      import:
+        # Trimmed to what this playground builds. Add HALs here when you add
+        # boards; an over-broad allowlist makes `west update` needlessly slow.
+        name-allowlist:
+          - cmsis
+          - hal_espressif
+          - mcuboot
+          - segger
+
+  self:
+    path: playground_patch_update
